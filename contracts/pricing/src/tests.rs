@@ -1,9 +1,13 @@
 extern crate std;
 use super::*;
+use etesia_vault::testutils::{refused, wasm_functions, wasm_imports};
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
-    testutils::{Address as _, Events, Ledger},
-    vec,
+    testutils::{
+        storage::Instance, Address as _, AuthorizedFunction, AuthorizedInvocation, Events, Ledger,
+        MockAuth, MockAuthInvoke,
+    },
+    vec, Executable, IntoVal, Map, Symbol, Val,
 };
 
 #[contract]
@@ -26,13 +30,26 @@ impl FeedFixture {
         e.storage().instance().get(&asset)
     }
 }
+const PRICING_WASM: &[u8] =
+    include_bytes!("../../../target/wasm32v1-none/release/etesia_pricing.wasm");
+const PRICING_WASM_2: &[u8] =
+    include_bytes!("../../../target/upgrade/pricing-2/etesia_pricing.wasm");
+
 struct Fixture {
     e: Env,
     provider: Address,
+    authority: Address,
     c: Config,
 }
 impl Fixture {
     fn new(conversion: bool) -> Self {
+        Self::build(conversion, None)
+    }
+    /// The direct-feed fixture of `new` around a provider registered from a WASM build.
+    fn from_wasm(wasm: &[u8]) -> Self {
+        Self::build(false, Some(wasm))
+    }
+    fn build(conversion: bool, wasm: Option<&[u8]>) -> Self {
         let e = Env::default();
         e.cost_estimate().budget().reset_unlimited();
         e.ledger().with_mut(|l| {
@@ -81,8 +98,17 @@ impl Fixture {
                 },
             ],
         };
-        let provider = e.register(Pricing, (c.clone(),));
-        let f = Self { e, provider, c };
+        let authority = Address::generate(&e);
+        let provider = match wasm {
+            Some(w) => e.register(w, (c.clone(), authority.clone())),
+            None => e.register(Pricing, (c.clone(), authority.clone())),
+        };
+        let f = Self {
+            e,
+            provider,
+            authority,
+            c,
+        };
         f.price(100 * SCALE, 1000);
         if let Some(d) = f.s().denominator.first() {
             f.write_feed(&d, SCALE * 100, 1000);
@@ -252,8 +278,17 @@ fn decimal_vectors_and_wide_arithmetic() {
 fn rejects(f: &Fixture, c: Config) {
     // Call the constructor inside a fresh contract frame to inspect typed errors.
     f.e.as_contract(&f.provider, || {
-        assert_eq!(Pricing::__constructor(f.e.clone(), c), Err(Error::Config))
+        assert_eq!(
+            Pricing::__constructor(f.e.clone(), c.clone(), f.authority.clone()),
+            Err(Error::Config)
+        )
     });
+    // A migration refuses the same configuration and writes nothing.
+    f.set_schema(0);
+    let storage = f.instance();
+    f.auth(&f.authority, "migrate", (c.clone(),).into_val(&f.e));
+    assert_eq!(f.client().try_migrate(&c), Err(Ok(Error::Config)));
+    assert_eq!(f.instance(), storage);
 }
 #[test]
 fn configuration_rejects_invalid_limits_and_conversion_identity() {
@@ -486,7 +521,7 @@ fn usdc_symbol_conversion_leg_is_accepted() {
     d.asset = FeedAsset::Other(symbol_short!("USDC"));
     s.denominator = vec![&f.e, d.clone()];
     c.sources.set(0, s);
-    let provider = f.e.register(Pricing, (c,));
+    let provider = f.e.register(Pricing, (c, f.authority.clone()));
     let p = PricingClient::new(&f.e, &provider);
     assert_eq!(
         p.config()
@@ -528,4 +563,332 @@ fn restored_snapshot_preserves_configuration() {
             expected
         );
     });
+}
+
+impl Fixture {
+    fn auth(&self, who: &Address, function: &str, args: Vec<Val>) {
+        self.e.mock_auths(&[MockAuth {
+            address: who,
+            invoke: &MockAuthInvoke {
+                contract: &self.provider,
+                fn_name: function,
+                args,
+                sub_invokes: &[],
+            },
+        }]);
+    }
+    /// Asserts that the last call used exactly the authority's entry for `function(args)`.
+    fn authorized(&self, function: &str, args: Vec<Val>) {
+        assert_eq!(
+            self.e.auths(),
+            std::vec![(
+                self.authority.clone(),
+                AuthorizedInvocation {
+                    function: AuthorizedFunction::Contract((
+                        self.provider.clone(),
+                        Symbol::new(&self.e, function),
+                        args
+                    )),
+                    sub_invocations: std::vec![],
+                }
+            )]
+        );
+    }
+    /// Calls an entry point by name and returns the error the host reports, auth failures included.
+    fn call(&self, function: &str, args: Vec<Val>) -> Result<(), soroban_sdk::Error> {
+        self.e
+            .try_invoke_contract::<Val, soroban_sdk::Error>(
+                &self.provider,
+                &Symbol::new(&self.e, function),
+                args,
+            )
+            .map(|_| ())
+            .map_err(|e| e.unwrap())
+    }
+    /// One call of every entry point but the constructor, with valid arguments, in an order where each succeeds.
+    fn calls(&self, wasm_hash: &BytesN<32>) -> std::vec::Vec<(&'static str, Vec<Val>)> {
+        let e = &self.e;
+        std::vec![
+            ("config", Vec::new(e)),
+            ("config_hash", Vec::new(e)),
+            ("diagnose", (self.asset(),).into_val(e)),
+            ("mark", (self.asset(),).into_val(e)),
+            ("authority", Vec::new(e)),
+            ("locked", Vec::new(e)),
+            ("schema_version", Vec::new(e)),
+            ("upgrade", (wasm_hash.clone(),).into_val(e)),
+            ("migrate", (self.c.clone(),).into_val(e)),
+            ("lock", Vec::new(e)),
+        ]
+    }
+    /// Asserts the provider's events of the last call: the one `(name, data)` given, or none.
+    fn published(&self, event: Option<(Symbol, Val)>) {
+        let mut expected: Vec<(Address, Vec<Val>, Val)> = Vec::new(&self.e);
+        if let Some((name, data)) = event {
+            expected.push_back((self.provider.clone(), (name, 1u32).into_val(&self.e), data));
+        }
+        assert_eq!(
+            self.e.events().all().filter_by_contract(&self.provider),
+            expected
+        );
+    }
+    fn instance(&self) -> Map<Val, Val> {
+        self.e
+            .as_contract(&self.provider, || self.e.storage().instance().all())
+    }
+    fn set_schema(&self, schema: u32) {
+        self.e.as_contract(&self.provider, || {
+            self.e.storage().instance().set(&Key::Schema, &schema)
+        });
+    }
+    fn upload(&self, wasm: &[u8]) -> BytesN<32> {
+        self.e.deployer().upload_contract_wasm(wasm)
+    }
+}
+
+#[test]
+fn configuration_and_marks_are_equal_before_and_after_an_upgrade() {
+    use etesia_vault::VaultClient;
+    use soroban_sdk::token::StellarAssetClient;
+    let f = Fixture::from_wasm(PRICING_WASM);
+    let p = f.client();
+    let (vault, _) = funded_vault(&f);
+    StellarAssetClient::new(&f.e, &f.asset()).mint(&vault, &10_000_000);
+    let v = VaultClient::new(&f.e, &vault);
+    let read = || {
+        let marks: std::vec::Vec<_> =
+            f.c.sources
+                .iter()
+                .map(|s| (p.mark(&s.asset), p.diagnose(&s.asset)))
+                .collect();
+        (
+            p.config(),
+            p.config_hash(),
+            marks,
+            p.mark(&f.c.usdc),
+            p.authority(),
+            p.locked(),
+        )
+    };
+    let before = read();
+    let total = v.total_assets();
+    let old = f.upload(PRICING_WASM);
+    let new = f.upload(PRICING_WASM_2);
+    assert_eq!(f.provider.executable(), Some(Executable::Wasm(old)));
+    assert_eq!(p.schema_version(), 1);
+    let storage = f.instance();
+    f.auth(&f.authority, "upgrade", (new.clone(),).into_val(&f.e));
+    p.upgrade(&new);
+    f.published(Some((symbol_short!("upgrade"), new.clone().into_val(&f.e))));
+    assert_eq!(f.provider.executable(), Some(Executable::Wasm(new)));
+    assert_eq!(f.instance(), storage);
+    f.auth(&f.authority, "migrate", (f.c.clone(),).into_val(&f.e));
+    p.migrate(&f.c);
+    assert_eq!(p.schema_version(), 2);
+    assert_eq!(read(), before);
+    assert_eq!(v.total_assets(), total);
+}
+
+#[test]
+fn between_an_upgrade_and_its_migration_every_priced_call_refuses() {
+    let f = Fixture::from_wasm(PRICING_WASM);
+    let e = &f.e;
+    let new = f.upload(PRICING_WASM_2);
+    e.mock_all_auths();
+    f.client().upgrade(&new);
+    let priced = [
+        ("config", Vec::new(e)),
+        ("config_hash", Vec::new(e)),
+        ("diagnose", (f.asset(),).into_val(e)),
+        ("mark", (f.asset(),).into_val(e)),
+        ("mark", (f.c.usdc.clone(),).into_val(e)),
+        ("lock", Vec::new(e)),
+    ];
+    for (name, args) in priced.clone() {
+        assert_eq!(f.call(name, args), Err(Error::Schema.into()), "{name}");
+    }
+    f.client().migrate(&f.c);
+    for (name, args) in priced {
+        assert_eq!(f.call(name, args), Ok(()), "{name}");
+    }
+}
+
+#[test]
+fn an_unauthorized_upgrade_lock_or_migrate_reverts() {
+    // Native code, so that deleting a rule from the source fails this test; the positive `lock` runs on the build.
+    let f = Fixture::new(false);
+    let e = &f.e;
+    let stranger = Address::generate(e);
+    let hash = f.upload(PRICING_WASM);
+    let restricted = [
+        ("upgrade", (hash.clone(),).into_val(e)),
+        ("migrate", (f.c.clone(),).into_val(e)),
+        ("lock", Vec::new(e)),
+    ];
+    for (name, args) in restricted.clone() {
+        e.mock_auths(&[]);
+        refused(e, f.call(name, args.clone()), &f.authority);
+        f.auth(&stranger, name, args.clone());
+        refused(e, f.call(name, args), &f.authority);
+    }
+    // A pending migration, so that the authorized `migrate` writes.
+    f.set_schema(0);
+    let [upgrade, migrate, lock] = restricted;
+    for (name, args) in [migrate, upgrade, lock] {
+        f.auth(&f.authority, name, args.clone());
+        assert_eq!(f.call(name, args.clone()), Ok(()), "{name}");
+        f.authorized(name, args);
+    }
+    assert_eq!(f.provider.executable(), Some(Executable::Wasm(hash)));
+    assert_eq!(
+        (f.client().schema_version(), f.client().locked()),
+        (1, true)
+    );
+}
+
+#[test]
+fn migration_rewrites_the_source_mappings_and_refuses_usdc_and_every_other_write() {
+    // The constructor's rejection cases are refused by `migrate` too: see `rejects`.
+    let f = Fixture::new(true);
+    let p = f.client();
+    f.set_schema(0);
+    assert_eq!(p.try_config(), Err(Ok(Error::Schema)));
+    let storage = f.instance();
+    // Another USDC with a conversion leg named by symbol, which the constructor's checks accept.
+    let mut s = f.s();
+    let mut d = s.denominator.first().unwrap();
+    d.asset = FeedAsset::Other(symbol_short!("USDC"));
+    s.denominator = vec![&f.e, d];
+    let other = Config {
+        usdc: Address::generate(&f.e),
+        sources: vec![&f.e, s],
+    };
+    f.auth(&f.authority, "migrate", (other.clone(),).into_val(&f.e));
+    assert_eq!(p.try_migrate(&other), Err(Ok(Error::Config)));
+    assert_eq!(f.instance(), storage);
+    let mut c = f.c.clone();
+    let mut s = f.s();
+    s.numerator.max_age = 600;
+    c.sources.set(0, s.clone());
+    s.asset = Address::generate(&f.e);
+    c.sources.push_back(s);
+    f.auth(&f.authority, "migrate", (c.clone(),).into_val(&f.e));
+    p.migrate(&c);
+    f.published(Some((
+        symbol_short!("migrate"),
+        (0u32, SCHEMA).into_val(&f.e),
+    )));
+    let mut expected = storage.clone();
+    expected.set(Key::Config.into_val(&f.e), c.clone().into_val(&f.e));
+    expected.set(Key::Schema.into_val(&f.e), SCHEMA.into_val(&f.e));
+    assert_eq!(f.instance(), expected);
+    assert_eq!(p.config(), c);
+    assert_eq!(p.authority(), f.authority);
+    f.auth(&f.authority, "migrate", (f.c.clone(),).into_val(&f.e));
+    p.migrate(&f.c);
+    f.published(None);
+    assert_eq!(f.instance(), expected);
+}
+
+#[test]
+fn after_lock_every_upgrade_and_migration_reverts_and_the_flag_stays() {
+    let f = Fixture::new(false);
+    let p = f.client();
+    let hash = f.upload(PRICING_WASM_2);
+    f.auth(&f.authority, "lock", Vec::new(&f.e));
+    p.lock();
+    f.published(Some((symbol_short!("lock"), true.into_val(&f.e))));
+    f.e.mock_all_auths();
+    for (name, args) in f.calls(&hash) {
+        let refused = ["upgrade", "migrate", "lock"].contains(&name);
+        let expected = if refused {
+            Err(Error::Locked.into())
+        } else {
+            Ok(())
+        };
+        assert_eq!(f.call(name, args), expected, "{name}");
+        assert!(p.locked());
+    }
+    assert_eq!(p.mark(&f.asset()).price, 100 * SCALE);
+    f.e.as_contract(&f.provider, || {
+        assert_eq!(f.e.storage().instance().get(&Key::Locked), Some(true))
+    });
+}
+
+#[test]
+fn no_function_replaces_the_authority() {
+    assert_eq!(
+        wasm_functions(PRICING_WASM),
+        [
+            "__constructor",
+            "authority",
+            "config",
+            "config_hash",
+            "diagnose",
+            "lock",
+            "locked",
+            "mark",
+            "migrate",
+            "schema_version",
+            "upgrade"
+        ]
+    );
+    let f = Fixture::from_wasm(PRICING_WASM);
+    let hash = f.upload(PRICING_WASM_2);
+    f.e.mock_all_auths();
+    let mut called: std::vec::Vec<_> = f.calls(&hash).iter().map(|(name, _)| *name).collect();
+    called.push("__constructor");
+    called.sort();
+    assert_eq!(called, wasm_functions(PRICING_WASM));
+    for (name, args) in f.calls(&hash) {
+        assert_eq!(f.call(name, args), Ok(()), "{name}");
+        assert_eq!(f.client().authority(), f.authority);
+    }
+}
+
+#[test]
+fn the_only_executable_change_is_the_wasm_update_inside_upgrade() {
+    use std::string::String;
+    let host = |field: &str| (String::from("l"), String::from(field));
+    for wasm in [PRICING_WASM, PRICING_WASM_2] {
+        let imports = wasm_imports(wasm);
+        assert!(imports.contains(&host("6")));
+        assert!(!imports.contains(&host("j")) && !imports.contains(&host("h")));
+    }
+    let sources = [
+        include_str!("lib.rs"),
+        include_str!("sources.rs"),
+        include_str!("math.rs"),
+        include_str!("types.rs"),
+    ];
+    let updates: std::vec::Vec<_> = sources
+        .iter()
+        .map(|s| s.matches("update_current_contract").count())
+        .collect();
+    assert_eq!(updates, [1, 0, 0, 0]);
+    assert!(sources.iter().all(|s| !s.contains("executable_refs")));
+}
+
+#[test]
+fn a_stored_schema_ahead_of_the_code_only_lets_upgrade_run() {
+    let f = Fixture::new(false);
+    let p = f.client();
+    let hash = f.upload(PRICING_WASM_2);
+    f.e.mock_all_auths();
+    f.set_schema(SCHEMA + 1);
+    for (name, args) in f.calls(&hash) {
+        if name == "upgrade" {
+            continue;
+        }
+        // The three ungated views still answer.
+        let expected = if ["authority", "locked", "schema_version"].contains(&name) {
+            Ok(())
+        } else {
+            Err(Error::Schema.into())
+        };
+        assert_eq!(f.call(name, args), expected, "{name}");
+    }
+    p.upgrade(&hash);
+    // Build 2 reads the layout stored as 2.
+    assert_eq!((p.schema_version(), p.config()), (2, f.c.clone()));
 }

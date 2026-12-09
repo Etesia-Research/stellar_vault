@@ -13,4 +13,8 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
-etesia-vault = { path = "../vault" }
+etesia-vault = { path = "../vault", features = ["testutils"] }
+
+[features]
+# Test builds only: the same code at a later schema version, for the upgrade tests. Never set in a release build.
+schema-2 = []
