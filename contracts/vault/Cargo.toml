@@ -17,3 +17,6 @@ soroban-sdk = { workspace = true, features = ["testutils"] }
 
 [features]
 testutils = ["soroban-sdk/testutils"]
+# Test builds only: the same code at a later schema version, for the upgrade tests. Never set in a release build.
+schema-2 = []
+schema-3 = []

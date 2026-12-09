@@ -7,9 +7,17 @@ pub const YEAR: u64 = 31_536_000;
 pub const SEED_ASSETS: i128 = 10_000_000_000; // 1,000 USDC, seven decimals
 pub const SHARE_MULTIPLIER: i128 = 100_000; // twelve share decimals
 pub const MAX_AMOUNT: i128 = 1_000_000_000_000_000_000_000_000_000_000;
-pub const MAX_MANAGEMENT_BPS: u32 = 200;
-pub const MAX_PERFORMANCE_BPS: u32 = 2_000;
+pub const MAX_MANAGEMENT_BPS: u32 = 300;
+pub const MAX_PERFORMANCE_BPS: u32 = 3_000;
 pub const ROLE_DELAY: u32 = 34_560; // two days at five seconds per ledger
+/// The storage layout this code reads and writes, stored apart from `State.version`. The two features exist only for the upgrade tests' builds and are never set in a release build.
+pub const SCHEMA: u32 = if cfg!(feature = "schema-3") {
+    3
+} else if cfg!(feature = "schema-2") {
+    2
+} else {
+    1
+};
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -35,6 +43,8 @@ pub enum Error {
     Timelock = 18,
     BorrowingDisabled = 19,
     Rewards = 20,
+    Locked = 21,
+    Schema = 22,
 }
 
 #[contracttype]

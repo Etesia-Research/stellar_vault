@@ -536,12 +536,15 @@ fn check_recovery(
 #[contractimpl]
 impl Vault {
     pub fn holdings_hash(e: Env) -> BytesN<32> {
+        storage::ready(&e);
         holdings_hash(&e)
     }
     pub fn target_hash(e: Env, target: Target) -> BytesN<32> {
+        storage::ready(&e);
         hash_target(&e, &target)
     }
     pub fn target(e: Env) -> Target {
+        storage::ready(&e);
         storage::target(&e)
     }
     pub fn publish_target(e: Env, target: Target) -> BytesN<32> {
@@ -631,6 +634,7 @@ impl Vault {
     }
     pub fn unwind(e: Env, actions: Vec<Action>, nonce: u64, deadline: u64) {
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         if storage::state(&e).nonce != nonce {
             panic_with_error!(&e, Error::Replay);
         }
@@ -675,6 +679,7 @@ impl Vault {
     }
     pub fn recover_supply(e: Env, asset: Address, amount: i128) {
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         // Exact underlying recovery needs no market price and grants no trading authority.
         let before = pricing::holdings(&e, true);
         pool_action(&e, 1, &asset, amount);
@@ -694,6 +699,7 @@ impl Vault {
     }
     pub fn repay(e: Env, asset: Address, amount: i128) {
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         let before = pricing::holdings(&e, true);
         pool_action(&e, 5, &asset, amount);
         let after = pricing::holdings(&e, true);
@@ -708,6 +714,7 @@ impl Vault {
     }
     pub fn claim_rewards(e: Env) -> i128 {
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         let c = storage::config(&e);
         let reward = c
             .assets

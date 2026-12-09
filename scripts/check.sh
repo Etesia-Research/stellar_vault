@@ -13,6 +13,10 @@ python3 scripts/d3-vectors.py
 python3 scripts/testnet-deploy-checks.py
 RUSTUP_TOOLCHAIN=1.84.1 cargo build --manifest-path vendor/defindex/Cargo.toml -p defindex-vault --locked --release --target wasm32-unknown-unknown
 stellar contract optimize --wasm vendor/defindex/target/wasm32-unknown-unknown/release/defindex_vault.wasm
+# The same code at later schema versions, for the upgrade tests only. The release builds come last and are what target/ keeps.
+for n in 2 3; do
+  stellar contract build --locked --optimize --package etesia-vault --features "schema-$n" --out-dir "target/upgrade/vault-$n"
+done
 stellar contract build --locked --optimize
 # contract_max_size_bytes on testnet and mainnet.
 size=$(wc -c < target/wasm32v1-none/release/etesia_vault.wasm)
@@ -21,8 +25,8 @@ test "$size" -lt 131072
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 mkdir -p coverage
-cargo llvm-cov --workspace --locked --ignore-filename-regex '(/vendor/|/testutils.rs|/tests.rs|/soroswap_tests.rs|/types.rs|/tools/)' --json --output-path coverage/coverage.json
-cargo llvm-cov report --ignore-filename-regex '(/vendor/|/testutils.rs|/tests.rs|/soroswap_tests.rs|/types.rs|/tools/)' --summary-only
+cargo llvm-cov --workspace --locked --ignore-filename-regex '(/vendor/|/testutils.rs|/tests.rs|_tests.rs|/types.rs|/tools/)' --json --output-path coverage/coverage.json
+cargo llvm-cov report --ignore-filename-regex '(/vendor/|/testutils.rs|/tests.rs|_tests.rs|/types.rs|/tools/)' --summary-only
 python3 - <<'PY'
 import json
 from pathlib import Path

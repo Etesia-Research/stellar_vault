@@ -1,7 +1,7 @@
 extern crate std;
 use super::*;
 use etesia_vault::{
-    testutils::Fixture,
+    testutils::{Fixture, VAULT_WASM, VAULT_WASM_2},
     types::{SEED_ASSETS, YEAR},
 };
 use soroban_sdk::{
@@ -159,22 +159,23 @@ fn upstream_parent_invest_loss_fees_unwind_failure_and_recovery() {
     let before = c.balance(&f.user);
     assert!(c.try_withdraw(&shares, &vec![e, 0], &f.user).is_err());
     assert_eq!(c.balance(&f.user), before);
-    // Restore strategy liquidity through the actual permissionless vault entrypoint.
+    // Restore strategy liquidity through the vault's executor-only unwind.
     // Start a fresh aggregate window; the donated gain is now part of its NAV baseline.
     f.advance(0, 17_280);
-    e.mock_auths(&[]);
     let mut remaining = cash;
-    let mut nonce = 0;
+    let mut nonce = 0u64;
     while remaining > 0 {
         let leg = remaining.min(cash / 5);
-        f.client().unwind(
-            &vec![
-                e,
-                etesia_vault::types::Action::Swap(f.swap(&f.reserve, &f.usdc, leg)),
-            ],
-            &nonce,
-            &u64::MAX,
+        let actions = vec![
+            e,
+            etesia_vault::types::Action::Swap(f.swap(&f.reserve, &f.usdc, leg)),
+        ];
+        f.auth(
+            &f.executor,
+            "unwind",
+            (actions.clone(), nonce, u64::MAX).into_val(e),
         );
+        f.client().unwind(&actions, &nonce, &u64::MAX);
         remaining -= leg;
         nonce += 1;
     }
@@ -183,4 +184,35 @@ fn upstream_parent_invest_loss_fees_unwind_failure_and_recovery() {
     assert!(out.get(0).unwrap() > SEED_ASSETS);
     assert_eq!(c.balance(&f.user), 0);
     assert!(strategy.balance(&parent) < SEED_ASSETS / 100);
+}
+#[test]
+fn the_adapter_works_across_a_vault_upgrade() {
+    let f = Fixture::from_wasm(VAULT_WASM, false, false);
+    let e = &f.e;
+    let a = adapter(&f, &f.user);
+    let c = AdapterClient::new(e, &a);
+    let amount = 100_000_000;
+    e.mock_all_auths();
+    c.deposit(&amount, &f.user);
+    let before = c.balance(&f.user);
+    let config = f.client().config();
+    let hash = e.deployer().upload_contract_wasm(VAULT_WASM_2);
+    f.auth(&f.admin, "upgrade", (hash.clone(),).into_val(e));
+    f.client().upgrade(&hash);
+    e.mock_all_auths();
+    assert_eq!(
+        c.try_deposit(&amount, &f.user),
+        Err(Err(soroban_sdk::InvokeError::Contract(
+            etesia_vault::types::Error::Schema as u32
+        )))
+    );
+    f.auth(&f.admin, "migrate", (config.clone(),).into_val(e));
+    f.client().migrate(&config);
+    assert_eq!(f.client().schema_version(), 2);
+    e.mock_all_auths();
+    assert_eq!(c.balance(&f.user), before);
+    c.deposit(&amount, &f.user);
+    c.harvest(&f.user, &None);
+    let all = c.balance(&f.user);
+    assert_eq!(c.withdraw(&all, &f.user, &f.user), 0);
 }

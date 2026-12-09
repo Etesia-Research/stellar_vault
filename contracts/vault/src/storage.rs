@@ -1,4 +1,4 @@
-use crate::types::{Config, Error, Pending, State, Target};
+use crate::types::{Config, Error, Pending, State, Target, SCHEMA};
 use soroban_sdk::{contracttype, panic_with_error, Address, Env};
 
 pub const TTL_THRESHOLD: u32 = 172_800;
@@ -13,6 +13,8 @@ pub enum Key {
     Allowance(Address, Address),
     Target,
     Pending,
+    Schema,
+    Locked,
 }
 #[contracttype]
 #[derive(Clone)]
@@ -48,7 +50,32 @@ pub fn pending(e: &Env) -> Pending {
         .unwrap_or_else(|| panic_with_error!(e, Error::Timelock))
 }
 #[inline(never)]
+pub fn schema(e: &Env) -> u32 {
+    e.storage().instance().get(&Key::Schema).unwrap()
+}
+#[inline(never)]
+pub fn locked(e: &Env) -> bool {
+    e.storage().instance().get(&Key::Locked).unwrap_or(false)
+}
+#[inline(never)]
+pub fn ready(e: &Env) {
+    if schema(e) != SCHEMA {
+        panic_with_error!(e, Error::Schema);
+    }
+}
+#[inline(never)]
+pub fn unlocked(e: &Env) {
+    if locked(e) {
+        panic_with_error!(e, Error::Locked);
+    }
+}
+#[inline(never)]
 pub fn enter(e: &Env) {
+    ready(e);
+    guard(e);
+}
+#[inline(never)]
+pub fn guard(e: &Env) {
     if e.storage().instance().get(&Key::Guard).unwrap_or(false) {
         panic_with_error!(e, Error::Reentrant);
     }
