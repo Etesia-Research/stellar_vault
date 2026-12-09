@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-# Fetches the mainnet Soroswap WASMs listed in fixtures/wasm/SHA256SUMS and checks them.
+# Fetches the mainnet WASMs listed in fixtures/wasm/SHA256SUMS (Soroswap, and the venue, Blend, Reflector and DeFindex
+# code read for the Tranche 3 fact sheet) and checks them.
 # Run from the repository root with the pinned Stellar CLI on PATH.
 if [ -z "${MAINNET_RPC_URL:-}" ]; then
   echo "MAINNET_RPC_URL is unset: set it to a mainnet Stellar RPC URL (the CLI ships none)." >&2
