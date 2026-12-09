@@ -1,5 +1,7 @@
 # D2 interface contract
 
+**Tranche 3 note — 2026-12-09:** this document describes the Tranche 2 code (vault baseline `5d89acf`). Where it says that the code, the borrowing mode, the flagship's borrowing/collateral use or the pricing provider is immutable, it describes that code. In the Tranche 3 revision the vault, the pricing provider and the adapter are upgradable until a lock function is called (Etesia decisions A129, A140 and A149, 2026-12-09), and the flagship vault borrows XLM for a synthetic short (A115); the revision's interface is specified in its own documents (Tranche 3 tasks D7-02 and D7-27).
+
 Implemented locally on 2026-09-18. The immutable source pins and validation scope
 are recorded in [acceptance](acceptance.md). The generated contract specification
 is embedded in each optimized WASM; Rust public types are in

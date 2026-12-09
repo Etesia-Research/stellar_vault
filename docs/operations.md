@@ -1,5 +1,7 @@
 # Direct operations and recovery
 
+**Tranche 3 note — 2026-12-09:** this document describes the Tranche 2 code (vault baseline `5d89acf`). Its statements that the contract has no upgrade entry point and that code, assets, dependency identities, risk limits and borrowing mode cannot change after deployment hold for that code. The Tranche 3 revision of the vault, pricing and adapter contracts is upgradable until a lock function is called (Etesia decisions A129, A140 and A149, 2026-12-09); the revision's documents are written with it (Tranche 3 tasks D7-02 and D7-27).
+
 Local D2 contract behavior, verified 2026-09-18. Live identities and limits come
 from the deployment manifest; the testnet one is
 [`deploy/testnet/pre-2026-12-16-reset.json`](../deploy/testnet/pre-2026-12-16-reset.json)

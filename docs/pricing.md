@@ -1,5 +1,7 @@
 # D3 pricing provider
 
+**Tranche 3 note — 2026-12-09:** this document describes the Tranche 2 provider. “Deploy a new provider and a new vault to change immutable mappings” and the “Immutable configuration” of `config()` describe that code: in the Tranche 3 revision the pricing contract is upgradable until a lock of its own (Etesia decisions A140 and A149, 2026-12-09). The asset scope below (XLM/AQUA/ETH/BTC and USTRY, A48) is amended for the Tranche 3 mainnet vault, which launches with USDC, XLM, AQUA and USTRY, without ETH and BTC (A148).
+
 Current A48 qualification scope excludes SHX: XLM/AQUA/ETH/BTC and USTRY require sources, with USDC as settlement. The generic constructor capacity below is not an approved asset list. Mainnet routing and liquidity for each asset are measured in the [limits calibration](tranche-2/d6-02-limits-v1.md#finding-2-mainnet-soroswap-liquidity-covers-only-xlm-and-ustry); see also [acceptance](d3-acceptance.md).
 
 Implemented locally **2026-09-18**, on vault baseline `8aa9290`. See [acceptance](d3-acceptance.md) and the

@@ -1,5 +1,7 @@
 # D2 acceptance evidence
 
+**Tranche 3 pointer — 2026-12-09:** this is the dated D2 record and stays as written. Its “immutable configuration” (D2-01), its “Immutable fee ceilings” of 200 bps management and 2,000 bps performance, and its borrowing “Immutable off for flagship” describe the D2 and Tranche 2 code. The Tranche 3 revision is upgradable until a lock function is called (Etesia decision A129, 2026-12-09); its fee ceilings are 300 bps management and 3,000 bps performance (A159), with launch values of 200 and 2,000 bps (A152); and its flagship vault borrows XLM for a synthetic short (A115).
+
 **Scope amendment — 2026-09-18:** SHX is excluded; current local deployment fixtures contain six assets (USDC/XLM/AQUA/ETH/BTC/USTRY). The seven-asset evidence below remains the original dated D2 snapshot. See [D3 acceptance](d3-acceptance.md) for current qualification scope.
 
 **Locally implemented and verified, 2026-09-18; initial D2 publication.**

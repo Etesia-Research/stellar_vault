@@ -2,6 +2,8 @@
 
 The mainnet deployment checklist for the D6 measure "mainnet deployment checklist completed and reviewed". The product runs on Stellar testnet. Each row states what a mainnet deployment needs: **Done (testnet)** rows carry their evidence from the pre-reset testnet deployment, a local node or a Tranche 2 record; **Open (mainnet)** rows are required before mainnet activation and carry the next step. The Etesia team reviewed the checklist on 2026-11-17; the review is recorded below.
 
+**Tranche 3 pointer — 2026-12-09:** this checklist is the Tranche 2 record, reviewed on 2026-11-17, and its rows stay as history. The Tranche 3 decisions of 2026-12-09 change what several rows say, and task D7-31 of the Tranche 3 development plan redoes the rows for the contract revision. “Vault config is immutable” (row “Accepted response to a Soroswap pause, upgrade or deprecation of v3”), “The remedy is a new deployment” (row “Compromised guardian”) and “the immutable oracle” (row “Provider review”) describe the Tranche 2 code: the Tranche 3 vault, pricing and adapter contracts are upgradable until a lock (A129, A140, A149).
+
 ## Review and audit
 
 | Field | Value |
