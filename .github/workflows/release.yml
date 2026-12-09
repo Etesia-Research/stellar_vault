@@ -1,8 +1,8 @@
 name: Release contract wasm
 
-# Builds the vault, pricing and adapter wasm, publishes each as a GitHub release with a build attestation and
-# submits its hash to StellarExpert. On mainnet, deploy the release assets themselves: a local build has a
-# different hash. The testnet vaults run a local build (docs/operations.md).
+# Builds the vault, pricing and adapter wasm in the pinned official Stellar CLI image with the SEP-58 build fields
+# (scripts/release-build.sh) and publishes them, with the source archive, as one GitHub release with build
+# attestations. Deploy the release assets themselves: a local build has a different hash.
 on:
   push:
     tags: ['v*']  # tag the master head only
@@ -13,29 +13,21 @@ permissions:
   attestations: write
 
 jobs:
-  vault:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # v28.1.0
-    with:
-      release_name: ${{ github.ref_name }}
-      release_description: 'etesia-vault ${{ github.ref_name }}'
-      package: etesia-vault  # required: the root Cargo.toml is a virtual manifest
-    secrets:
-      release_token: ${{ secrets.GITHUB_TOKEN }}  # never a personal token: its tags would retrigger this workflow
-
-  pricing:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # v28.1.0
-    with:
-      release_name: ${{ github.ref_name }}
-      release_description: 'etesia-pricing ${{ github.ref_name }}'
-      package: etesia-pricing
-    secrets:
-      release_token: ${{ secrets.GITHUB_TOKEN }}
-
-  adapter:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # v28.1.0
-    with:
-      release_name: ${{ github.ref_name }}
-      release_description: 'etesia-defindex-adapter ${{ github.ref_name }}'
-      package: etesia-defindex-adapter
-    secrets:
-      release_token: ${{ secrets.GITHUB_TOKEN }}
+  release:
+    runs-on: ubuntu-24.04  # x86_64: the build image is pinned to its linux/amd64 digest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+      - uses: stellar/stellar-cli@f2a7b74175c34585f3b30a1abf42a2d41cbcc390  # v30.0.1
+        with:
+          version: '30.0.1'
+      - name: Build
+        run: scripts/release-build.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/release/*.wasm "$RUNNER_TEMP"/release/*.tar.gz \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release/SHA256SUMS"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*.wasm
