@@ -1,6 +1,6 @@
 name: Release contract wasm
 
-# Builds the vault and pricing wasm, publishes each as a GitHub release with a build attestation and
+# Builds the vault, pricing and adapter wasm, publishes each as a GitHub release with a build attestation and
 # submits its hash to StellarExpert. On mainnet, deploy the release assets themselves: a local build has a
 # different hash. The testnet vaults run a local build (docs/operations.md).
 on:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   vault:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@main
+    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # v28.1.0
     with:
       release_name: ${{ github.ref_name }}
       release_description: 'etesia-vault ${{ github.ref_name }}'
@@ -23,10 +23,19 @@ jobs:
       release_token: ${{ secrets.GITHUB_TOKEN }}  # never a personal token: its tags would retrigger this workflow
 
   pricing:
-    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@main
+    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # v28.1.0
     with:
       release_name: ${{ github.ref_name }}
       release_description: 'etesia-pricing ${{ github.ref_name }}'
       package: etesia-pricing
+    secrets:
+      release_token: ${{ secrets.GITHUB_TOKEN }}
+
+  adapter:
+    uses: stellar-expert/soroban-build-workflow/.github/workflows/release.yml@6b16426dd3a61715ddddf83a2df322a6371fe071  # v28.1.0
+    with:
+      release_name: ${{ github.ref_name }}
+      release_description: 'etesia-defindex-adapter ${{ github.ref_name }}'
+      package: etesia-defindex-adapter
     secrets:
       release_token: ${{ secrets.GITHUB_TOKEN }}
