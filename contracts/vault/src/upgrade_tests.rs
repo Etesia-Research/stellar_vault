@@ -4,6 +4,7 @@ use crate::{
     storage::Key,
     testutils::{
         refused, wasm_functions, wasm_imports, Fixture, VAULT_WASM, VAULT_WASM_2, VAULT_WASM_3,
+        VAULT_WASM_FIELD,
     },
     types::*,
 };
@@ -452,6 +453,79 @@ fn an_upgrade_without_its_migration_is_rolled_back_by_a_second_upgrade() {
     for (name, r) in every(&f, &table, &UNGATED) {
         assert_ne!(r, Err(Error::Schema.into()), "{name}");
     }
+}
+
+/// The stored `Config` as the map of its fields.
+fn stored_config(f: &Fixture) -> Map<Symbol, Val> {
+    f.e.as_contract(&f.vault, || {
+        f.e.storage().instance().get(&Key::Config).unwrap()
+    })
+}
+/// `upgrade` to `hash` reverts on the admin's missing authorization when a user authorizes it: the running code found
+/// the admin in the stored `Config`.
+fn upgrade_needs_the_admin(f: &Fixture, hash: &BytesN<32>) {
+    let args: Vec<Val> = (hash.clone(),).into_val(&f.e);
+    f.auth(&f.user, "upgrade", args.clone());
+    refused(&f.e, call(f, "upgrade", args), &f.admin);
+}
+
+#[test]
+fn a_build_with_one_more_config_field_upgrades_over_schema_1_storage_and_rolls_back_with_no_migration(
+) {
+    let f = stocked();
+    let c = f.client();
+    let [one, _, _] = hashes(&f);
+    let field = f.e.deployer().upload_contract_wasm(VAULT_WASM_FIELD);
+    let (before, storage) = (views(&f), instance(&f));
+    assert_eq!(stored_config(&f).len(), 20);
+    assert_eq!(upgrade(&f, &field), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(field.clone())));
+    assert_eq!(c.try_total_supply(), Err(Ok(Error::Schema.into())));
+    // The later build's `upgrade` runs over schema 1's `Config`, which lacks its added field.
+    upgrade_needs_the_admin(&f, &one);
+    assert_eq!(upgrade(&f, &one), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(one)));
+    assert_eq!(instance(&f), storage);
+    assert_eq!(views(&f), before);
+}
+
+#[test]
+fn the_schema_1_build_runs_upgrade_over_storage_that_a_build_with_one_more_config_field_migrated() {
+    let f = stocked();
+    let (e, c) = (&f.e, f.client());
+    let [one, _, _] = hashes(&f);
+    let field = e.deployer().upload_contract_wasm(VAULT_WASM_FIELD);
+    let before = views(&f);
+    assert_eq!(upgrade(&f, &field), Ok(()));
+    // The later build's migration: schema 1's `Config` with the added field. The native client's `Config` has no
+    // such field, so the configuration goes and comes back as a map.
+    let name = Symbol::new(e, "max_health_bps");
+    let mut config = stored_config(&f);
+    assert!(!config.contains_key(name.clone()));
+    config.set(name, 20_000u32.into_val(e));
+    let args: Vec<Val> = (config.clone(),).into_val(e);
+    f.auth(&f.admin, "migrate", args.clone());
+    assert_eq!(call(&f, "migrate", args), Ok(()));
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(stored_config(&f), config);
+    assert_eq!(config.len(), 21);
+    let read: Map<Symbol, Val> = e.invoke_contract(&f.vault, &Symbol::new(e, "config"), vec![e]);
+    assert_eq!(read, config);
+    assert_eq!((c.total_supply(), c.total_assets()), (before.7, before.8));
+
+    // Back to the schema 1 build, with no migration: its `Config` has one field fewer than the stored one. It
+    // refuses every gated call, and its `upgrade` still finds the admin and runs.
+    assert_eq!(upgrade(&f, &one), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(one.clone())));
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(c.try_total_supply(), Err(Ok(Error::Schema.into())));
+    upgrade_needs_the_admin(&f, &field);
+    assert_eq!(upgrade(&f, &field), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(field)));
+    assert_eq!(stored_config(&f), config);
+    assert_eq!((c.total_supply(), c.total_assets()), (before.7, before.8));
+    f.deposit(SEED_ASSETS);
+    assert!(c.balance(&f.user) > before.4);
 }
 
 #[test]

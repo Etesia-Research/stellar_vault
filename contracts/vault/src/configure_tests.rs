@@ -197,24 +197,22 @@ fn pool_changes(f: &Fixture, asset: &Address) -> [Config; 3] {
 fn outside(f: &Fixture) -> std::vec::Vec<Config> {
     let c = f.client().config();
     let e = &f.e;
-    // Another USDC, named by `usdc`, the settlement asset and `pool_assets` alike so that the bounds hold.
+    // Another settlement asset, named by `usdc`. The old USDC stays in the list as a risk asset and in
+    // `pool_assets`, so every bound holds and nothing the vault holds is removed: only the `usdc` rule refuses it.
     let other = e
         .register_stellar_asset_contract_v2(f.admin.clone())
         .address();
     let mut usdc = c.clone();
     usdc.usdc = other.clone();
-    let mut assets = std::vec::Vec::new();
-    for mut a in c.assets.iter() {
-        if a.address == c.usdc {
-            a.address = other.clone();
-        }
-        assets.push(a);
-    }
+    kind(&mut usdc, &c.usdc, AssetKind::Risk);
+    let mut assets: std::vec::Vec<Asset> = usdc.assets.iter().collect();
+    assets.push(Asset {
+        address: other,
+        decimals: 7,
+        kind: AssetKind::Settlement,
+    });
     assets.sort_by(|a, b| a.address.cmp(&b.address));
     usdc.assets = Vec::from_slice(e, &assets);
-    if let Some(i) = c.pool_assets.first_index_of(&c.usdc) {
-        usdc.pool_assets.set(i, other);
-    }
     let changes: [fn(&Fixture, &mut Config); 6] = [
         |f, c| c.admin = Address::generate(&f.e),
         |f, c| c.executor = Address::generate(&f.e),
@@ -408,6 +406,49 @@ fn configure_refuses_removing_a_held_asset_and_changing_a_pool_with_an_open_posi
     limits.max_slippage_bps = 50;
     assert_eq!(configure(&f, &limits), Ok(()));
     assert_eq!(c.config(), limits);
+}
+
+#[test]
+fn a_pending_reward_does_not_block_configure_or_migrate() {
+    use crate::blend::{ReserveEmissionData, UserEmissionData};
+    let f = Fixture::new(true, false);
+    let (e, c) = (&f.e, f.client());
+    // A supply position on USDC with an unclaimed reward on it, as in the reward test of `tests.rs`.
+    f.positions(SEED_ASSETS / 10, 0, 0);
+    e.as_contract(&f.pool, || {
+        e.storage().instance().set(
+            &(symbol_short!("emission"), 1u32),
+            &ReserveEmissionData {
+                expiration: e.ledger().timestamp() + 100,
+                eps: 100_000_000,
+                index: 1_000_000_000_000_000,
+                last_time: e.ledger().timestamp() - 1,
+            },
+        );
+        e.storage().persistent().set(
+            &(f.vault.clone(), 1u32),
+            &UserEmissionData {
+                index: 0,
+                accrued: 1,
+            },
+        );
+    });
+    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
+    // The position still refuses a change of its pool, as `Invalid` and not as `Rewards`.
+    let old = c.config();
+    for new in pool_changes(&f, &f.usdc) {
+        assert_eq!(configure(&f, &new), Err(Error::Invalid.into()));
+    }
+    assert_eq!(c.config(), old);
+    // An asset the vault does not hold is removed by the configuration call, and another by a migration.
+    let new = dropped(&old, &f.reserve);
+    assert_eq!(configure(&f, &new), Ok(()));
+    assert_eq!(c.config(), new);
+    let [_, _, shrunk] = pool_changes(&f, &f.risk);
+    set_schema(&f, 0);
+    assert_eq!(migrate(&f, &shrunk), Ok(()));
+    assert_eq!(c.config(), shrunk);
+    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
 }
 
 #[test]
@@ -629,26 +670,24 @@ fn after_lock_upgrade_migrate_configure_and_lock_revert_and_no_entry_point_clear
         &[((symbol_short!("lock"), 1u32).into_val(e), true.into_val(e))],
     );
     e.mock_all_auths();
-    let locked = Err(Ok(Error::Locked.into()));
-    assert_eq!(c.try_upgrade(&wasm), locked);
-    assert_eq!(c.try_migrate(&config), locked);
-    assert_eq!(c.try_configure(&config), locked);
-    assert_eq!(c.try_lock(), locked);
+    let flag = || e.as_contract(&f.vault, || e.storage().instance().get(&Key::Locked));
     let four = ["upgrade", "migrate", "configure", "lock"];
     let mut called = std::vec::Vec::new();
-    for (name, args) in calls.iter().filter(|(n, _)| !four.contains(n)) {
-        let _ = call(&f, name, args.clone());
+    // Every exported function but the constructor, the four locked ones included; the flag is read after each.
+    for (name, args) in calls.iter() {
+        let r = call(&f, name, args.clone());
+        if four.contains(name) {
+            assert_eq!(r, Err(Error::Locked.into()), "{name}");
+        }
+        assert_eq!(flag(), Some(true), "{name}");
         called.push(std::string::String::from(*name));
     }
     called.sort();
     let mut spec = wasm_functions(VAULT_WASM);
-    spec.retain(|n| n != "__constructor" && !four.contains(&n.as_str()));
+    spec.retain(|n| n != "__constructor");
     assert_eq!(called, spec);
     assert!(c.locked());
-    assert_eq!(
-        e.as_contract(&f.vault, || e.storage().instance().get(&Key::Locked)),
-        Some(true)
-    );
+    assert_eq!(c.config(), config);
 }
 
 #[test]

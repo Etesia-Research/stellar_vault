@@ -253,6 +253,9 @@ pub const VAULT_WASM: &[u8] =
     include_bytes!("../../../target/wasm32v1-none/release/etesia_vault.wasm");
 pub const VAULT_WASM_2: &[u8] = include_bytes!("../../../target/upgrade/vault-2/etesia_vault.wasm");
 pub const VAULT_WASM_3: &[u8] = include_bytes!("../../../target/upgrade/vault-3/etesia_vault.wasm");
+/// Schema 2 with one more field in `Config`.
+pub const VAULT_WASM_FIELD: &[u8] =
+    include_bytes!("../../../target/upgrade/vault-field/etesia_vault.wasm");
 
 fn leb(w: &[u8], i: &mut usize) -> usize {
     let (mut value, mut shift) = (0, 0);

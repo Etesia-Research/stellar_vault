@@ -20,7 +20,8 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
         panic_with_error!(e, Error::Invalid);
     }
     if new.assets != old.assets || new.pool != old.pool || new.pool_assets != old.pool_assets {
-        for h in pricing::holdings(e, true).iter() {
+        // Unclaimed rewards are not a position: they do not block a change.
+        for h in pricing::holdings(e, false).iter() {
             let kept = new.assets.iter().any(|a| a.address == h.asset);
             let pooled = new.pool == old.pool && new.pool_assets.contains(&h.asset);
             if (!kept && h.spot != 0)
@@ -49,12 +50,12 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
 
 #[contractimpl]
 impl Vault {
-    // Reads the admin from `Config`: a release that changes the stored shape of `Config` must keep this read
-    // working on the previous shape, or a migration that fails could not be rolled back by a second upgrade.
+    // Decodes no stored value whose shape a release may change: this must run on the storage of an earlier and of a
+    // later release, or a migration that fails could not be rolled back by a second upgrade.
     pub fn upgrade(e: Env, new_wasm_hash: BytesN<32>) {
         // Not `enter`: an upgrade must run while a migration is pending.
         storage::guard(&e);
-        storage::config(&e).admin.require_auth();
+        storage::admin(&e).require_auth();
         storage::unlocked(&e);
         e.deployer()
             .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
@@ -76,8 +77,7 @@ impl Vault {
     pub fn migrate(e: Env, config: Config) {
         // Not `enter`: this is what clears a pending migration.
         storage::guard(&e);
-        let old = storage::config(&e);
-        old.admin.require_auth();
+        storage::admin(&e).require_auth();
         storage::unlocked(&e);
         let from = storage::schema(&e);
         // Code older than the stored layout: only `upgrade` runs.
@@ -86,6 +86,20 @@ impl Vault {
         }
         if from < SCHEMA {
             // No stored shape has changed since schema 1, so a migration rewrites the listed values only.
+            #[cfg(not(feature = "config-field"))]
+            let old = storage::config(&e);
+            // Test build only. It stands for a release that adds a field to `Config`: schema 1's `Config` is read by
+            // field name and the added field is taken from the new configuration.
+            #[cfg(feature = "config-field")]
+            let old = {
+                use soroban_sdk::{FromVal, Map, Symbol, Val};
+                let mut old: Map<Symbol, Val> = e.storage().instance().get(&Key::Config).unwrap();
+                old.set(
+                    Symbol::new(&e, "max_health_bps"),
+                    config.max_health_bps.into(),
+                );
+                Config::from_val(&e, old.as_val())
+            };
             rewrite(&e, &old, &config);
             e.storage().instance().set(&Key::Schema, &SCHEMA);
             #[allow(deprecated)]

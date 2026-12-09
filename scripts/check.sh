@@ -17,6 +17,7 @@ stellar contract optimize --wasm vendor/defindex/target/wasm32-unknown-unknown/r
 for n in 2 3; do
   stellar contract build --locked --optimize --package etesia-vault --features "schema-$n" --out-dir "target/upgrade/vault-$n"
 done
+stellar contract build --locked --optimize --package etesia-vault --features schema-2,config-field --out-dir target/upgrade/vault-field
 stellar contract build --locked --optimize --package etesia-pricing --features schema-2 --out-dir target/upgrade/pricing-2
 stellar contract build --locked --optimize
 # contract_max_size_bytes on testnet and mainnet.

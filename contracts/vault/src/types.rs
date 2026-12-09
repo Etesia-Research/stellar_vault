@@ -73,6 +73,7 @@ pub struct Fees {
     pub recipient: Address,
 }
 
+#[cfg(not(feature = "config-field"))]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
@@ -98,6 +99,34 @@ pub struct Config {
     pub cooldown: u32,
     pub max_debt_bps: u32,
     pub min_health_bps: u32,
+}
+/// Test build only, never a release: `Config` with one more field, for the tests that upgrade to and from a build
+/// whose `Config` has another shape.
+#[cfg(feature = "config-field")]
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Config {
+    pub assets: Vec<Asset>,
+    pub usdc: Address,
+    pub oracle: Address,
+    pub router: Address,
+    pub route_contracts: Vec<Address>,
+    pub pool: Option<Address>,
+    pub pool_assets: Vec<Address>,
+    pub admin: Address,
+    pub executor: Address,
+    pub guardian: Address,
+    pub fees: Fees,
+    pub borrowing: bool,
+    pub max_price_age: u64,
+    pub max_slippage_bps: u32,
+    pub max_leg_bps: u32,
+    pub max_turnover_bps: u32,
+    pub max_loss_bps: u32,
+    pub cooldown: u32,
+    pub max_debt_bps: u32,
+    pub min_health_bps: u32,
+    pub max_health_bps: u32,
 }
 
 #[contracttype]

@@ -20,3 +20,5 @@ testutils = ["soroban-sdk/testutils"]
 # Test builds only: the same code at a later schema version, for the upgrade tests. Never set in a release build.
 schema-2 = []
 schema-3 = []
+# Test build only, with schema-2: `Config` has one more field, as in a later release that changes its shape.
+config-field = []
