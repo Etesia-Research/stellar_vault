@@ -1,4 +1,4 @@
-//! D7-08, exits while short (design-stage-2.md 2), on the pool double (`PoolFixture`), every auth mocked.
+//! Exits while short (specification 9.1 and 9.2), on the pool double (`PoolFixture`), every auth mocked.
 //!
 //! Storage written directly, not reached through the vault: `short` writes the vault's positions into the pool double
 //! and burns spot USDC; `set` and `set_min_collateral` write the double's reserve values and `min_collateral`. Two
@@ -364,7 +364,7 @@ fn max_withdraw_is_zero_without_reverting_at_the_edges() {
         c.try_withdraw(&1, &f.user, &f.user, &f.user),
         Err(Ok(Error::BorrowingDisabled.into()))
     );
-    // The pool's oracle unusable while debt is open (design 8.5, the user's decision): stale (one second older than
+    // The pool's oracle unusable while debt is open (specification 9.2): stale (one second older than
     // min(`max_price_age`, 86,400)), future-dated, zero or negative for the XLM debt, or no price at all. For the first
     // four the pool double is pointed at an oracle of its own, so that the vault's marks stay fresh and equity is
     // computed. `max_withdraw` and `max_redeem` are 0; a withdraw, even of one unit from spot, still reverts with

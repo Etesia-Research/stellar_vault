@@ -6,7 +6,7 @@ usage: node.py start <name> [--offset N] [--settings <file>]
        node.py status <name>
 
 Data, logs, PIDs, node.json and the node's own Stellar CLI config live in
-/home/dev/workspace/etesia-vault/.tooling/harness-node-<name>/. Every port is the Tranche 2 port plus N
+the folder harness-node-<name>/ under TOOLING (below). Every port is the Tranche 2 port plus N
 (N a multiple of 10 in 0-190, 400-590, 800-990, ...; see start); start refuses a port that is in use. Only the public standalone root key is used; no other CLI config
 is read. Started from scripts/local-node.py (Tranche 2); nothing is imported from scripts/.
 """

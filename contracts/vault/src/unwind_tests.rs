@@ -1,5 +1,5 @@
-//! D7-10 on the pinned Blend pool (design-stage-2.md 3.3): the `unwind` exemption (specification 10.2), the
-//! auction-deletion request (10.3) and `borrowing` with a position open (design 7.1, option (b)), with the position
+//! The short's unwinding on the pinned Blend pool: the `unwind` exemption (specification 10.2), the
+//! auction-deletion request (10.3) and `borrowing` with a position open (specification 7.2), with the position
 //! opened through the vault's own `execute` and the pool, backstop, factory and Comet of `fixtures/wasm/`
 //! (`Fixture::blend`). Blend facts cite `blend-contracts-v2` at `c19abee5`, the source of the pinned pool `a41fc53d`.
 //!
@@ -603,7 +603,7 @@ fn an_open_auction_refuses_a_release_health_refuses_a_spot_exit_and_a_repay_with
     );
     assert_eq!(pool_errors(&f), [AUCTION_IN_PROGRESS]);
     // A withdraw from spot: health refuses it, not the auction. No pool request is sent, so the pool refuses nothing;
-    // the vault's health check after the payout (step 4 of design 2.1) finds 3,610 / 3,800 below its floor of 1.25,
+    // the vault's health check after the payout (step 4 of section 9.1) finds 3,610 / 3,800 below its floor of 1.25,
     // and the debt bound would not refuse it (debt 2,850 of equity 9,000 left).
     assert_eq!(withdraw(&f, 100 * U), Err(Error::Liquidity.into()));
     assert!(seen(&f).submits.is_empty());
@@ -672,7 +672,7 @@ fn an_open_auction_refuses_a_release_health_refuses_a_spot_exit_and_a_repay_with
     withdraw(&f, 100 * U).unwrap();
 }
 
-/// `under_water` with the price put back at 1 (design-stage-2.md 8.3): the auction opened under water stays open,
+/// `under_water` with the price put back at 1: the auction opened under water stays open,
 /// and the vault's health is 0.95 x 3,800 / (1,500 / 0.75) = 1.805, above its floor of 1.25. Equity 10,000; spot USDC
 /// 6,199 (10,000 less 3,800 of collateral and 1 into the Reserve asset), below the user's claim of 9,000.
 fn recovered() -> Fixture {
@@ -896,7 +896,7 @@ fn borrowing_cannot_be_switched_off_on_the_pinned_pool_while_the_short_is_open()
     assert_eq!(c.config(), off);
 }
 
-// The buy-back tolerance (design-stage-2.md 3.4): tolerance(x) = floor(x x max_slippage_bps / 10,000). A buy-back may
+// The buy-back tolerance (specification 10.2): tolerance(x) = floor(x x max_slippage_bps / 10,000). A buy-back may
 // receive at most the shortfall plus its tolerance (rule 1); what is bought may exceed the fall of the debt by at most
 // that fall's tolerance plus one unit (rule 2).
 

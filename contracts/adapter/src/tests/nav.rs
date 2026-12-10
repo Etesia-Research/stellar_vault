@@ -1,4 +1,4 @@
-//! D7-09 on the pinned DeFindex vault (design-stage-2.md section 1): a stale mark, a pending reward and a pool position
+//! Valuation on the pinned DeFindex vault (specification 12.5): a stale mark, a pending reward and a pool position
 //! outside `pool_assets`, against the five DeFindex calls that reach the adapter. The Etesia vault is on the pool double
 //! (`PoolFixture`), which has the pending-reward and foreign-position states.
 use super::*;

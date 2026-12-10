@@ -223,7 +223,7 @@ fn source_failures_do_not_use_cached_marks() {
             .instance()
             .set(&symbol_short!("decimals"), &13u32)
     });
-    // The feed's metadata is checked at construction and migration only: a read does not see this change (A113).
+    // The feed's metadata is checked at construction and migration only: a read does not see this change.
     assert_eq!(f.client().diagnose(&f.asset()).error, 0);
     f.e.as_contract(&f.s().numerator.contract, || {
         f.e.storage()
@@ -439,7 +439,7 @@ fn reads_call_lastprice_only_once_per_leg() {
     let d = f.client().diagnose(&f.asset());
     assert_eq!(invoked(&f.e, &feed), lastprice());
     assert_eq!((d.error, d.mark.clone()), (0, mark.clone()));
-    // A change of the feed's metadata after construction is not seen by a read (A113).
+    // A change of the feed's metadata after construction is not seen by a read.
     f.e.as_contract(&feed, || {
         let s = f.e.storage().instance();
         s.set(

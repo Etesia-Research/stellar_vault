@@ -1,4 +1,4 @@
-//! D7-08 on the pinned Blend pool (design-stage-2.md 2.4): the vault's exits while short, with the position opened
+//! Exits on the pinned Blend pool (specification 9.1 and 9.2): the vault's exits while short, with the position opened
 //! through the vault's own `execute` and the pool, backstop, factory and Comet of `fixtures/wasm/` (`Fixture::blend`).
 //! Blend facts cite `blend-contracts-v2` at `c19abee5`, the source of the pinned pool `a41fc53d`.
 //!
@@ -107,7 +107,7 @@ fn borrow_to_the_limit(f: &Fixture) -> i128 {
     amount
 }
 
-/// Every limit of design 2.3, computed here from the pool's raw state and Blend's own arithmetic, not from the vault's
+/// Every limit of section 9.2, computed here from the pool's raw state and Blend's own arithmetic, not from the vault's
 /// code: payout limits (`claim`, `debt_bound`) in USDC, release limits (`collateral`, `health`, `cash`, `minimum`) in
 /// USDC of collateral released.
 #[derive(Debug)]
@@ -394,8 +394,8 @@ fn the_debt_bound_binds_a_release_at_max_withdraw() {
     assert!(!refused(&f, l.spot + l.collateral + 1));
     // A clearly larger amount, 1 USDC above: the pool releases it, step 4 refuses the debt bound.
     assert!(refused(&f, max + U));
-    // One unit above passes: at b_rate 10^12 the burn costs no rounding, so the margin of one unit is not used (design
-    // 2.3, "as built"); equity left is exactly twice the debt. Recorded on a copy of the state; two units above fail.
+    // One unit above passes: at b_rate 10^12 the burn costs no rounding, so the margin of one unit is not used
+    // (`unit`); equity left is exactly twice the debt. Recorded on a copy of the state; two units above fail.
     let g = state();
     withdraw(&g, max + 1).unwrap();
     let xlm = g
@@ -533,8 +533,8 @@ fn health_below_the_floor_refuses_every_withdraw() {
     );
 }
 
-/// Makes the USDC price of the pool's oracle (`lastprice`) unusable in one of the four ways `blend.rs` refuses (design
-/// 8.5): 0 no price, 1 a price that is not positive, 2 one dated one second in the future, 3 one older than the smaller
+/// Makes the USDC price of the pool's oracle (`lastprice`) unusable in one of the four ways `blend.rs` refuses
+/// 0 no price, 1 a price that is not positive, 2 one dated one second in the future, 3 one older than the smaller
 /// of `max_price_age` and one day by one second. The vault values USDC at par without reading its mark (pricing.rs
 /// `price`), so the vault's equity still answers; the health read of the USDC collateral does not.
 fn unusable_usdc_price(f: &Fixture, case: u32) {

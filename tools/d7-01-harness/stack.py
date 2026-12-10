@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D7-01 harness: the core dependency stack on one fresh local node (prototype-design.md section 3).
+"""D7-01 harness: the core dependency stack on one fresh local node.
 
 usage: stack.py <node name>        # node started with node.py start <name> --offset N
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""D7-01 harness: the scenario runner (prototype-design.md sections 4 and 5; profiles: handoff-07/design-stage-1.md section 3).
+"""D7-01 harness: the scenario runner, with one profile for each measured build.
 
 usage: measure.py <node> --profile release1|revision [--build FOLDER] [--rows ROW ...] [--label LABEL] [--exits | --dfx | --killswitch | --flatten] [--out FOLDER]
 
@@ -13,11 +13,11 @@ node's simulateTransaction, simmem default, simmem --lift), sent (from the node'
 envelope when the node's simulation fails on budget), its receipt and the state after recorded. A row whose node
 simulation fails on a contract error is a rule revert: written to rule-reverts.md and the run stops.
 `--rows` names rows to stop after (the run goes in order). `--exits` (release1): after close-part-soroswap, with debt
-open, the stage 2 exit rows (design-stage-2.md section 6) in place of close-last-soroswap. `--dfx` (release1): the same
+open, the exit rows in place of close-last-soroswap. `--dfx` (release1): the same
 place, with the adapter and a DeFindex vault deployed: the stage 2 DeFindex rows and `adapter-harvest`. `--killswitch`
 (release1): after close-part-soroswap, the D7-10 rows (Run.killswitch_steps). `--flatten` (release1): a variant without
 the XLM buy, so the debt opened is above spot XLM, and the full flatten with its buy-back (Run.flatten_steps).
-With profile `revision` (design-stage-2.md 8.6) each flag runs the profile's setup and its seven opens, then its rows in
+With profile `revision` each flag runs the profile's setup and its seven opens, then its rows in
 place of the rest: `--exits` the exit rows, `max-withdraw-exact` sent with the binding limit recorded; `--dfx` the
 DeFindex rows of release1 and the rows with a locked DeFindex fee (Run.dfx_fee_steps); `--killswitch` the Repay rows
 without and with an auction open (Run.revision_killswitch_steps); `--flatten` the full flatten over each venue and with
@@ -218,7 +218,7 @@ class Run:
                        'executor': root, 'guardian': root,
                        'fees': {'management_bps': 200, 'performance_bps': 2000, 'recipient': root}, 'borrowing': True, **CONFIG}
         if self.profile == 'revision':
-            # Piece 08's Config: each Aquarius pool as its (sorted token set, pool hash) pair (handoff-08, harness diff).
+            # The revision's Config: each Aquarius pool as its (sorted token set, pool hash) pair.
             self.config.update(aqua_pools=[[p['tokens'], p['pool_index']] for p in allow['Aqua']['aqua_pools'].values()],
                                max_health_bps=20000)
         assert len(route) <= 16
@@ -523,7 +523,7 @@ class Run:
             self.revert(name, rec)
             raise RuleRevert(f'{name}: {fig["node_error_codes"]} {fig["node_error"]}')
         if budget and not sims['simmem_lift'].get('ok') and not expect_error:
-            # Piece 08: the node's simulation stopped on its budget and the lifted one on something else; recorded, not sent.
+            # The node's simulation stopped on its budget and the lifted one on something else; recorded, not sent.
             self.write(rec, 'lift-error')
             raise RuleRevert(f'{name}: lifted simulation: {sims["simmem_lift"].get("error")}')
         failures = []
@@ -719,7 +719,7 @@ class Run:
         return [{'Supply': [self.tokens['USDC'], str(limit - 10 * S)]}]
 
     def release1_steps(self):
-        """Target v1, Soroswap hops only (design-stage-1.md section 3, item 4). The buys of C1 with XLM at 500 bps; the
+        """Target v1, Soroswap hops only. The buys of C1 with XLM at 500 bps; the
         opens against HEDGE (XLM 250, below the vault's net XLM), the closes against LONG1 (XLM 500, above it)."""
         steps = [('setup-deposit', lambda: self.deposit('setup-deposit', DEPOSIT))]
         for name, symbol, bps in (('setup-buy-aqua', 'AQUA', 1000), ('setup-buy-ustry-1', 'USTRY', 1500),
@@ -981,7 +981,7 @@ class Run:
     def flatten_whole(self):
         """As specified: the buy-back, Repay all, Release all. The buy-back is the least USDC whose fill reaches the middle
         of the range the build admits, shortfall + tolerance(shortfall) // 2, with tolerance(x) = floor(x x
-        max_slippage_bps / 10,000) (design-stage-2.md 3.4; the build before it admits the shortfall alone, so there the
+        max_slippage_bps / 10,000) (specification 10.2; the build before it admits the shortfall alone, so there the
         tolerance read is applied to nothing: the run `flatten` sized at the shortfall)."""
         bps = self.config['max_slippage_bps']
         size = self.flatten_sizing('unwind-flatten-soroswap', lambda x: x + x * bps // 10_000 // 2, cover=True)
@@ -1053,7 +1053,7 @@ class Run:
                 ('setup-refill', lambda: self.deposit('setup-refill', 1_100 * S)),
                 ('max-withdraw-exact', exact)]
 
-    # ---- stage 2 on the revision profile (design-stage-2.md 8.6) ----
+    # ---- the exit, DeFindex and unwind rows on the revision profile ----
     def exact_revision(self, value, limits):
         """Revision: `max-withdraw-exact`, a withdraw of exactly `value` (max_withdraw(root) read just before), simulated
         and sent if it passes; a revert is recorded and does not stop the run. If it reverts: the same-ledger probe
@@ -1114,7 +1114,7 @@ class Run:
 
     def withdraw_limits(self):
         """Revision, just before max_withdraw(root) is read for max-withdraw-exact: its terms recomputed by the harness
-        from the pool's and the vault's reads (design-stage-2.md 2.3; blend.rs `releasable`, lib.rs `max_withdraw_of`),
+        from the pool's and the vault's reads (specification 9.2; blend.rs `releasable`, lib.rs `max_withdraw_of`),
         to name the one that binds. Not a vault read: pending vault fees are not previewed (the claim divides by
         total_supply), and a few ledgers pass between these reads and the vault's own value."""
         n, t = self.n, self.tokens
@@ -1472,7 +1472,7 @@ class Run:
 
     def rule_steps(self):
         """Simulation only, with the short open: plans whose only leg is Collateral, or Release, each after its own
-        published short target. Expected to fail (design: neither can pass the distance rule); recorded as they come."""
+        published short target. The outcome depends on rounding (specification 6.6); recorded as they come."""
         def rule(name, actions):
             def step():
                 rec = self.execute(name, SHORT, actions, send=False, expect_error=True,

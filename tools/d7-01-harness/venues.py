@@ -1,6 +1,6 @@
 """Swap venues of the D7-01 harness: Aquarius, SushiSwap V3 and Comet from the pinned mainnet code, seeded by the root.
 
-    import sys; sys.path.insert(0, '/home/dev/workspace/.worktrees/vault-t3-03/tools/d7-01-harness')
+    import sys; sys.path.insert(0, '<this repository>/tools/d7-01-harness')
     from common import Node
     import venues
     n = Node('a')

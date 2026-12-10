@@ -655,7 +655,7 @@ fn reject_expired_changed_or_unbounded_plans_before_custody_changes() {
     f.auth(&f.executor, "execute", (p.clone(),).into_val(&f.e));
     assert_eq!(c.try_execute(&p), Err(Ok(Error::Target.into())));
 }
-/// The cooldown check of `execute` (handoff-28, stage 1, section 4): with `last_execution` = L > 0, a `cooldown` whose
+/// The cooldown check of `execute`: with `last_execution` = L > 0, a `cooldown` whose
 /// sum with L does not fit in 32 bits is refused with `Limit`, as one that does fit and has not elapsed is, and back at
 /// 1 the same plan shape executes. Each `configure`, `publish_target` and `execute` with its caller's exact
 /// authorization.
@@ -1776,7 +1776,7 @@ fn ordinary_execution_cannot_use_the_partial_deleveraging_exception() {
 
 #[test]
 fn golden_vault_and_share_token_events() {
-    // D5-04 decoders rely on these exact topics and data.
+    // Off-chain decoders rely on these exact topics and data.
     use crate::blend::{PoolClient, Positions};
     use soroban_sdk::{map, Address, Symbol, Val, Vec};
     let f = Fixture::new(true, false);

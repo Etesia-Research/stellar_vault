@@ -1,4 +1,4 @@
-//! Valuation (D7-09, design-stage-2.md 1) on the pool double (`PoolFixture`), auths mocked for set-up.
+//! Valuation (specification 9.3) on the pool double (`PoolFixture`), auths mocked for set-up.
 //!
 //! Storage written directly, not reached through the vault: the vault's positions in the pool double (`book`,
 //! `Fixture::positions`, and a position on a reserve outside `pool_assets`), the double's pending-reward (emission)
@@ -217,7 +217,7 @@ fn pool_calls(f: &Fixture) -> std::vec::Vec<std::string::String> {
     names
 }
 
-/// The vault no longer reads emissions (design-stage-2.md 1): the pool double still serves a pending reward on the
+/// The vault no longer reads emissions (specification 9.3): the pool double still serves a pending reward on the
 /// vault's USDC b-tokens and XLM d-tokens, and the record of invoked calls shows that no priced call asks the pool for
 /// it, or claims it; every valuation answers as before. Claimed rewards held as a Reward-kind asset are valued once at
 /// their mark. A stale, future-dated or non-positive mark, a position outside `pool_assets` and non-positive equity

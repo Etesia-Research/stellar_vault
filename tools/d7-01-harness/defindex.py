@@ -1,9 +1,9 @@
-"""D7-01 harness: DeFindex module (prototype-design.md sections 2.7, 3 and the `dfx-*` rows of section 5).
+"""D7-01 harness: DeFindex module (the `dfx-*` rows of measure.py).
 
 The pinned mainnet DeFindex factory and vault code, a DeFindex vault created through the factory with one asset
 (USDC) and one strategy (the prototype adapter over an Etesia vault), and the five measured calls.
 
-    import sys; sys.path.insert(0, '/home/dev/workspace/.worktrees/vault-t3-03/tools/d7-01-harness')
+    import sys; sys.path.insert(0, '<this repository>/tools/d7-01-harness')
     from common import Node
     import defindex
     d = defindex.deploy_defindex(n, usdc, etesia_vault, adapter_wasm, roles, soroswap_router)

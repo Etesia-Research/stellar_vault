@@ -573,8 +573,8 @@ fn curve_hop_fails_to_decode_in_the_native_and_the_wasm_vault_and_moves_nothing(
     }
 }
 
-// An exempt flatten whose buy-back crosses each venue (read of stage 2, "The meeting with piece 08", row 3; design
-// 3.4 and 8.4), on the pinned Blend stack. The venues are real pools: a fill cannot be set, so the test finds, for
+// An exempt flatten whose buy-back crosses each venue, with the buy-back tolerance of specification 10.2,
+// on the pinned Blend stack. The venues are real pools: a fill cannot be set, so the test finds, for
 // each fill it needs, the USDC input that the venue turns into exactly that XLM, by quoting the swap through the
 // aggregator in the same ledger state (`Quoter`) and searching the input.
 

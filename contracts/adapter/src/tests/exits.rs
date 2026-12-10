@@ -1,4 +1,4 @@
-//! D7-08 through the adapter (design-stage-2.md 2.4, last row; revision specification 12.5, "The rescue"): the pinned
+//! Exits through the adapter (revision specification 12.5, "The rescue"): the pinned
 //! DeFindex vault over an Etesia vault on the pinned Blend stack (`Fixture::blend`), with debt open through the vault's
 //! own `execute`. Every call under test carries exact authorization entries; `mock_all_auths` is used only inside the
 //! fixture's set-up (token minting, the Blend stack) and `Fixture::deposit`/`donate`, which these tests do not call.

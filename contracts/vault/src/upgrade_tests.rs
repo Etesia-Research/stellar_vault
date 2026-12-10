@@ -719,7 +719,7 @@ fn three_releases_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
     assert_eq!(persistent(&f), persistent_before);
     assert_eq!(views(&f), migrated(mid, 1));
 
-    // This release adds one entry point to the schema 1 build's, `executor` (piece 07): the only difference.
+    // This release adds one entry point to the schema 1 build's, `executor`: the only difference.
     let spec = wasm_functions(VAULT_WASM);
     let mut schema_1 = spec.clone();
     schema_1.retain(|n| n != "executor");
@@ -823,7 +823,7 @@ fn the_schema_1_build_runs_upgrade_over_storage_that_the_release_migrated() {
     assert_eq!(upgrade(&f, &one), Ok(()));
     assert_eq!(f.vault.executable(), Some(Executable::Wasm(one.clone())));
     assert_eq!(c.schema_version(), 2);
-    // `executor` is this release's one added entry point (piece 07): the schema 1 code has no such function.
+    // `executor` is this release's one added entry point: the schema 1 code has no such function.
     for (name, r) in every(
         &f,
         &table,
@@ -1188,7 +1188,7 @@ fn a_converting_migration_from_schema_1_refuses_a_change_of_assets_pool_or_pool_
 }
 
 /// The vault from the schema 1 build on the pool double, the user's 1,000 USDC deposited, with a short that schema 1
-/// opened and the converting migration keeps (read of stage 2, "The meeting with piece 08", row 4): 1 USDC supplied,
+/// opened and the converting migration keeps: 1 USDC supplied,
 /// 1,500 USDC and 100 RISK as collateral, 10 XLM and 10 USDC borrowed and held. Schema 1 named any pool asset on a
 /// leg but Supply. The pool double prices RISK, like every asset, on `OracleFixture`'s default mark (1 at the ledger's
 /// time): the health read of this release then counts the RISK collateral, which needs that price fresh.

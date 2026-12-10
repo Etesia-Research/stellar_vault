@@ -23,7 +23,7 @@ mod factory {
 mod defindex {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/defindex_vault_ae3409a4.wasm");
 }
-// Test code: D7-08 through the adapter on the pinned Blend stack, and D7-09 on the pinned DeFindex vault.
+// Test code: exits through the adapter on the pinned Blend stack, and valuation on the pinned DeFindex vault.
 mod exits;
 mod nav;
 
@@ -782,7 +782,7 @@ fn the_adapter_works_across_a_vault_upgrade() {
     let untouched = cash();
     refused_by_the_vault(&f, &a, &dfx, amount / 2, Error::Schema);
     assert_eq!(cash(), untouched);
-    // The vault's `authority()` and `locked()` are outside the gate (piece 08), so the adapter's `upgrade` passes in the
+    // The vault's `authority()` and `locked()` are outside the schema gate, so the adapter's `upgrade` passes in the
     // window for the vault admin and is refused, for the admin's missing authorization, to every other caller.
     let native = a.executable();
     let code = e.deployer().upload_contract_wasm(ADAPTER_WASM);

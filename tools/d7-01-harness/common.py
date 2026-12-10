@@ -1,6 +1,6 @@
 """Helpers bound to one harness node by name (its node.json), after scripts/d6-local-resources.py.
 
-    import sys; sys.path.insert(0, '/home/dev/workspace/.worktrees/vault-t3-03/tools/d7-01-harness')
+    import sys; sys.path.insert(0, '<this repository>/tools/d7-01-harness')
     from common import Node
     n = Node('a')                     # started with: node.py start a --offset N
     usdc = n.command(['contract', 'asset', 'deploy', '--asset', f'USDC:{n.root}', '--source', 'local-root', '--network', 'local'])
