@@ -77,7 +77,12 @@ fn pending_fee_preview_matches_cash_flows_and_fee_receiver_value() {
     assert!((value - 2 * SEED_ASSETS / 100).abs() <= 1);
     assert_eq!(c.state().last_fee, f.e.ledger().timestamp());
     let before = c.total_supply();
+    f.auth(&f.executor, "collect_fees", ().into_val(&f.e));
     c.collect_fees();
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(&f.executor, "collect_fees", ().into_val(&f.e))
+    );
     assert_eq!(before, c.total_supply());
 }
 #[test]
@@ -92,29 +97,37 @@ fn gain_loss_recovery_and_performance_dilution() {
             .set(&crate::storage::Key::Config, &cfg);
     });
     f.donate(&f.usdc, SEED_ASSETS / 5);
+    f.auth(&f.executor, "collect_fees", ().into_val(&f.e));
     c.collect_fees();
     let fees = c.balance(&f.recipient);
     assert!((c.convert_to_assets(&fees) - SEED_ASSETS / 50).abs() <= 1);
     let high = c.state().high_water;
     f.e.mock_all_auths();
     TokenClient::new(&f.e, &f.usdc).burn(&f.vault, &(SEED_ASSETS / 5));
-    f.e.mock_auths(&[]);
+    f.auth(&f.executor, "collect_fees", ().into_val(&f.e));
     c.collect_fees();
     assert_eq!(high, c.state().high_water);
     f.donate(&f.usdc, SEED_ASSETS / 5);
+    f.auth(&f.executor, "collect_fees", ().into_val(&f.e));
     c.collect_fees();
     assert_eq!(fees, c.balance(&f.recipient));
 }
 #[test]
-fn long_dormancy_requires_permissionless_checkpoints() {
+fn long_dormancy_requires_executor_checkpoints() {
     let f = Fixture::new(false, false);
     let c = f.client();
     f.advance(3 * YEAR + 4, 10);
     assert!(c.try_preview_deposit(&10_000_000).is_err());
     for _ in 0..3 {
+        f.auth(&f.executor, "checkpoint_fees", ().into_val(&f.e));
         c.checkpoint_fees();
+        assert_eq!(
+            f.e.auths(),
+            f.authorized(&f.executor, "checkpoint_fees", ().into_val(&f.e))
+        );
     }
     assert_eq!(c.state().last_fee, 1_000_000 + 3 * YEAR);
+    f.auth(&f.executor, "collect_fees", ().into_val(&f.e));
     c.collect_fees();
     assert_eq!(c.state().last_fee, f.e.ledger().timestamp());
 }
@@ -219,6 +232,10 @@ fn target_auth_guarded_swap_and_nonce_replay() {
     assert!(c.try_execute(&p).is_err());
     f.auth(&f.executor, "execute", (p.clone(),).into_val(&f.e));
     c.execute(&p);
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(&f.executor, "execute", (p.clone(),).into_val(&f.e))
+    );
     assert_eq!(c.state().nonce, 1);
     assert_eq!(
         TokenClient::new(&f.e, &f.xlm).balance(&f.vault),
@@ -264,6 +281,10 @@ fn pause_exits_and_timelocked_fee_role_handover() {
     f.deposit(SEED_ASSETS);
     f.auth(&f.guardian, "pause", ().into_val(&f.e));
     c.pause();
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(&f.guardian, "pause", ().into_val(&f.e))
+    );
     assert_eq!(c.max_deposit(&f.user), 0);
     let change = Change::Fees(Fees {
         management_bps: 0,
@@ -272,9 +293,19 @@ fn pause_exits_and_timelocked_fee_role_handover() {
     });
     f.auth(&f.admin, "announce", (change.clone(),).into_val(&f.e));
     let hash = c.announce(&change);
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(&f.admin, "announce", (change.clone(),).into_val(&f.e))
+    );
+    f.auth(&f.admin, "apply_change", (hash.clone(),).into_val(&f.e));
     assert!(c.try_apply_change(&hash).is_err());
     f.advance(10, ROLE_DELAY);
+    f.auth(&f.admin, "apply_change", (hash.clone(),).into_val(&f.e));
     c.apply_change(&hash);
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(&f.admin, "apply_change", (hash.clone(),).into_val(&f.e))
+    );
     assert_eq!(c.config().fees.management_bps, 0);
     assert!(c.pending_change().is_none());
     f.e.mock_all_auths();
@@ -284,7 +315,22 @@ fn pause_exits_and_timelocked_fee_role_handover() {
     f.advance(0, ROLE_DELAY);
     f.e.mock_auths(&[]);
     assert!(c.try_apply_change(&hash).is_err());
-    f.auth(&f.user, "apply_change", (hash.clone(),).into_val(&f.e));
+    let invoke = MockAuthInvoke {
+        contract: &f.vault,
+        fn_name: "apply_change",
+        args: (hash.clone(),).into_val(&f.e),
+        sub_invokes: &[],
+    };
+    f.e.mock_auths(&[
+        MockAuth {
+            address: &f.admin,
+            invoke: &invoke,
+        },
+        MockAuth {
+            address: &f.user,
+            invoke: &invoke,
+        },
+    ]);
     c.apply_change(&hash);
     assert_eq!(c.config().executor, f.user);
 }
@@ -458,6 +504,9 @@ fn yield_supply_cap_shrink_and_frozen_recovery_preserve_claims() {
         e.storage().instance().set(&symbol_short!("frozen"), &true)
     });
     let before = c.state();
+    let args: soroban_sdk::Vec<soroban_sdk::Val> =
+        (f.usdc.clone(), SEED_ASSETS * 95 / 1000).into_val(e);
+    f.auth(&f.executor, "recover_supply", args.clone());
     assert!(c
         .try_recover_supply(&f.usdc, &(SEED_ASSETS * 95 / 1000))
         .is_err());
@@ -465,7 +514,9 @@ fn yield_supply_cap_shrink_and_frozen_recovery_preserve_claims() {
     e.as_contract(&f.pool, || {
         e.storage().instance().set(&symbol_short!("frozen"), &false)
     });
+    f.auth(&f.executor, "recover_supply", args.clone());
     c.recover_supply(&f.usdc, &(SEED_ASSETS * 95 / 1000));
+    assert_eq!(e.auths(), f.authorized(&f.executor, "recover_supply", args));
     assert_eq!(c.liquid_assets(), SEED_ASSETS);
     f.advance(0, 1);
     let mut t = f.target(1000);
@@ -506,18 +557,18 @@ fn synthetic_borrow_swap_repay_release_preserves_net_equity() {
     assert_eq!(c.total_assets(), SEED_ASSETS);
     assert_eq!(c.balance(&f.recipient), 0);
     assert!(c.holdings().iter().any(|h| h.debt == amount));
-    // The keeper is absent; no executor authorization is installed for the public unwind.
-    e.mock_auths(&[]);
-    c.unwind(
-        &vec![
-            e,
-            Action::Swap(f.swap(&f.usdc, &f.xlm, amount)),
-            Action::Repay(f.xlm.clone(), amount),
-            Action::Release(f.usdc.clone(), amount * 3),
-        ],
-        &1,
-        &u64::MAX,
+    let actions = vec![
+        e,
+        Action::Swap(f.swap(&f.usdc, &f.xlm, amount)),
+        Action::Repay(f.xlm.clone(), amount),
+        Action::Release(f.usdc.clone(), amount * 3),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 1u64, u64::MAX).into_val(e),
     );
+    c.unwind(&actions, &1, &u64::MAX);
     assert_eq!(c.total_assets(), SEED_ASSETS);
     assert!(c
         .holdings()
@@ -538,32 +589,65 @@ fn flagship_cannot_borrow_and_paused_vault_allows_safe_repayment() {
     f.mark(&f.xlm, PRICE_SCALE, false);
     f.auth(&f.guardian, "pause", ().into_val(&f.e));
     c.pause();
-    f.e.mock_auths(&[]);
+    f.auth(
+        &f.executor,
+        "repay",
+        (f.xlm.clone(), 1000i128).into_val(&f.e),
+    );
     c.repay(&f.xlm, &1000);
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(
+            &f.executor,
+            "repay",
+            (f.xlm.clone(), 1000i128).into_val(&f.e)
+        )
+    );
     assert!(c.holdings().iter().all(|h| h.debt == 0));
 }
 #[test]
-fn priced_public_unwind_restores_usdc_without_keeper() {
+fn priced_unwind_restores_usdc() {
     let f = Fixture::new(false, false);
     let c = f.client();
     f.donate(&f.reserve, SEED_ASSETS / 10);
     let old = c.liquid_assets();
-    c.unwind(
-        &vec![
-            &f.e,
-            Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 10)),
-        ],
-        &0,
-        &u64::MAX,
+    let actions = vec![
+        &f.e,
+        Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 10)),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(&f.e),
+    );
+    c.unwind(&actions, &0, &u64::MAX);
+    assert_eq!(
+        f.e.auths(),
+        f.authorized(
+            &f.executor,
+            "unwind",
+            (actions.clone(), 0u64, u64::MAX).into_val(&f.e)
+        )
     );
     assert_eq!(c.liquid_assets(), old + SEED_ASSETS / 10);
     assert_eq!(c.state().nonce, 1);
-    assert_eq!(
-        c.try_unwind(&vec![&f.e, Action::Borrow(f.xlm.clone(), 1)], &1, &0),
-        Err(Ok(Error::Expired.into()))
+    let borrow = vec![&f.e, Action::Borrow(f.xlm.clone(), 1)];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (borrow.clone(), 1u64, 0u64).into_val(&f.e),
     );
     assert_eq!(
-        c.try_unwind(&vec![&f.e, Action::Borrow(f.xlm.clone(), 1)], &0, &u64::MAX),
+        c.try_unwind(&borrow, &1, &0),
+        Err(Ok(Error::Expired.into()))
+    );
+    f.auth(
+        &f.executor,
+        "unwind",
+        (borrow.clone(), 0u64, u64::MAX).into_val(&f.e),
+    );
+    assert_eq!(
+        c.try_unwind(&borrow, &0, &u64::MAX),
         Err(Ok(Error::Replay.into()))
     );
 }
@@ -700,7 +784,7 @@ fn guardian_cancel_and_mature_resume() {
     c.apply_change(&hash);
     assert!(!c.state().paused);
     let invalid = Change::Fees(Fees {
-        management_bps: 201,
+        management_bps: 301,
         performance_bps: 1000,
         recipient: f.recipient.clone(),
     });
@@ -766,6 +850,7 @@ fn material_rewards_block_priced_flows_until_claimed_and_held_rewards_count_once
             .instance()
             .set(&crate::storage::Key::Config, &cfg);
     });
+    f.auth(&f.executor, "claim_rewards", ().into_val(e));
     assert_eq!(c.claim_rewards(), 0);
     f.donate(&f.risk, 123);
     assert_eq!(c.total_assets(), SEED_ASSETS * 11 / 10 + 123);
@@ -873,36 +958,40 @@ fn unsafe_routes_and_hop_variants_are_rejected_before_pricing() {
     assert_eq!(c.state().nonce, 0);
 }
 #[test]
-fn repeated_individually_legal_public_unwinds_obey_aggregate_turnover() {
+fn repeated_individually_legal_unwinds_obey_aggregate_turnover() {
     let f = Fixture::new(false, false);
     let c = f.client();
     let e = &f.e;
     f.donate(&f.reserve, SEED_ASSETS);
     let amount = SEED_ASSETS / 5;
-    for nonce in 0..5 {
-        c.unwind(
-            &vec![e, Action::Swap(f.swap(&f.reserve, &f.usdc, amount))],
-            &nonce,
-            &u64::MAX,
+    let actions = vec![e, Action::Swap(f.swap(&f.reserve, &f.usdc, amount))];
+    for nonce in 0..5u64 {
+        f.auth(
+            &f.executor,
+            "unwind",
+            (actions.clone(), nonce, u64::MAX).into_val(e),
         );
+        c.unwind(&actions, &nonce, &u64::MAX);
     }
     f.donate(&f.reserve, amount);
     let state = c.state();
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 5u64, u64::MAX).into_val(e),
+    );
     assert_eq!(
-        c.try_unwind(
-            &vec![e, Action::Swap(f.swap(&f.reserve, &f.usdc, amount))],
-            &5,
-            &u64::MAX
-        ),
+        c.try_unwind(&actions, &5, &u64::MAX),
         Err(Ok(Error::Limit.into()))
     );
     assert_eq!(state, c.state());
     f.advance(0, 17_280);
-    c.unwind(
-        &vec![e, Action::Swap(f.swap(&f.reserve, &f.usdc, amount))],
-        &5,
-        &u64::MAX,
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 5u64, u64::MAX).into_val(e),
     );
+    c.unwind(&actions, &5, &u64::MAX);
     assert_eq!(c.state().nonce, 6);
 }
 #[test]
@@ -959,6 +1048,7 @@ fn nonprofitable_fee_settlement_never_resets_mark_and_fractional_fees_accumulate
     });
     for _ in 0..100 {
         f.advance(1, 0);
+        f.auth(&f.executor, "checkpoint_fees", ().into_val(e));
         f.client().checkpoint_fees();
     }
     assert!(f.client().balance(&f.recipient) > 0);
@@ -971,28 +1061,21 @@ fn health_guard_rejects_stale_pool_oracle_and_undercollateralized_positions() {
     let e = &f.e;
     f.positions(0, SEED_ASSETS / 10, SEED_ASSETS / 10);
     f.donate(&f.reserve, SEED_ASSETS / 20);
+    let actions = vec![
+        e,
+        Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 20)),
+    ];
+    let args: soroban_sdk::Vec<soroban_sdk::Val> = (actions.clone(), 0u64, u64::MAX).into_val(e);
+    f.auth(&f.executor, "unwind", args.clone());
     assert_eq!(
-        c.try_unwind(
-            &vec![
-                e,
-                Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 20))
-            ],
-            &0,
-            &u64::MAX
-        ),
+        c.try_unwind(&actions, &0, &u64::MAX),
         Err(Ok(Error::Limit.into()))
     );
     f.positions(0, SEED_ASSETS / 2, SEED_ASSETS / 10);
     f.mark(&f.xlm, PRICE_SCALE, false);
+    f.auth(&f.executor, "unwind", args);
     assert_eq!(
-        c.try_unwind(
-            &vec![
-                e,
-                Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 20))
-            ],
-            &0,
-            &u64::MAX
-        ),
+        c.try_unwind(&actions, &0, &u64::MAX),
         Err(Ok(Error::Pricing.into()))
     );
 }
@@ -1057,8 +1140,12 @@ fn shrinking_residual_blocks_allocations_until_pool_recovery_and_allows_reentry(
             .supply,
         SEED_ASSETS * 55 / 1000
     );
-    // Anyone can complete recovery without the executor, then a fresh target permits re-entry.
-    e.mock_auths(&[]);
+    // The executor completes recovery, then a fresh target permits re-entry.
+    f.auth(
+        &f.executor,
+        "recover_supply",
+        (f.usdc.clone(), SEED_ASSETS * 55 / 1000).into_val(e),
+    );
     c.recover_supply(&f.usdc, &(SEED_ASSETS * 55 / 1000));
     f.advance(0, 1);
     t = f.target(1000);
@@ -1234,9 +1321,11 @@ fn management_collection_frequency_has_the_documented_prorated_bound() {
     let yearly = Fixture::new(false, false);
     let daily = Fixture::new(false, false);
     yearly.advance(YEAR, 1);
+    yearly.auth(&yearly.executor, "collect_fees", ().into_val(&yearly.e));
     yearly.client().collect_fees();
     for _ in 0..365 {
         daily.advance(YEAR / 365, 1);
+        daily.auth(&daily.executor, "collect_fees", ().into_val(&daily.e));
         daily.client().collect_fees();
     }
     let y =
@@ -1336,6 +1425,7 @@ fn reward_claim_measures_custody_and_rejects_false_report_atomically() {
             .instance()
             .set(&symbol_short!("badclaim"), &1i128);
     });
+    f.auth(&f.executor, "claim_rewards", ().into_val(e));
     assert_eq!(c.try_claim_rewards(), Err(Ok(Error::Rewards.into())));
     assert_eq!(TokenClient::new(e, &f.risk).balance(&f.vault), 0);
     e.as_contract(&f.pool, || {
@@ -1343,22 +1433,30 @@ fn reward_claim_measures_custody_and_rejects_false_report_atomically() {
             .instance()
             .set(&symbol_short!("badclaim"), &0i128)
     });
+    f.auth(&f.executor, "claim_rewards", ().into_val(e));
     assert_eq!(c.claim_rewards(), 123);
+    assert_eq!(
+        e.auths(),
+        f.authorized(&f.executor, "claim_rewards", ().into_val(e))
+    );
     assert_eq!(c.total_assets(), SEED_ASSETS + 123);
+    f.auth(&f.executor, "claim_rewards", ().into_val(e));
     assert_eq!(c.claim_rewards(), 0);
     assert_eq!(c.total_assets(), SEED_ASSETS + 123);
 }
 
 #[test]
-fn public_unwind_can_reduce_an_overweight_position_in_bounded_steps() {
+fn unwind_can_reduce_an_overweight_position_in_bounded_steps() {
     let f = Fixture::new(false, false);
     f.donate(&f.risk, SEED_ASSETS * 2);
     let amount = SEED_ASSETS * 3 / 5;
-    f.client().unwind(
-        &vec![&f.e, Action::Swap(f.swap(&f.risk, &f.usdc, amount))],
-        &0,
-        &u64::MAX,
+    let actions = vec![&f.e, Action::Swap(f.swap(&f.risk, &f.usdc, amount))];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(&f.e),
     );
+    f.client().unwind(&actions, &0, &u64::MAX);
     assert_eq!(f.client().total_assets(), SEED_ASSETS * 3);
     assert_eq!(
         TokenClient::new(&f.e, &f.risk).balance(&f.vault),
@@ -1374,14 +1472,16 @@ fn cash_flows_adjust_budget_capital_without_resetting_consumed_turnover() {
     let c = f.client();
     assert_eq!(c.state().window_equity, SEED_ASSETS * 2);
     f.donate(&f.risk, SEED_ASSETS / 10);
-    c.unwind(
-        &vec![
-            &f.e,
-            Action::Swap(f.swap(&f.risk, &f.usdc, SEED_ASSETS / 10)),
-        ],
-        &0,
-        &u64::MAX,
+    let actions = vec![
+        &f.e,
+        Action::Swap(f.swap(&f.risk, &f.usdc, SEED_ASSETS / 10)),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(&f.e),
     );
+    c.unwind(&actions, &0, &u64::MAX);
     let before = c.state();
     f.e.mock_all_auths();
     let out = c.redeem(&(shares / 2), &f.user, &f.user, &f.user);
@@ -1434,6 +1534,7 @@ fn extreme_inputs_and_fee_intermediates_fail_atomically_instead_of_wrapping() {
     assert_eq!(before, c.state());
     f.donate(&f.usdc, 1_000_000_000_000_000_000_000);
     let cash = c.liquid_assets();
+    f.auth(&f.executor, "collect_fees", ().into_val(&f.e));
     assert_eq!(c.try_collect_fees(), Err(Ok(Error::Overflow.into())));
     assert_eq!(before, c.state());
     assert_eq!(cash, c.liquid_assets());
@@ -1473,6 +1574,11 @@ fn recovery_rejects_excess_debt_purchases_and_unrepaid_tokens_while_paused() {
                     .set(&symbol_short!("output"), &(amount * 2));
             });
         }
+        f.auth(
+            &f.executor,
+            "unwind",
+            (actions.clone(), 0u64, u64::MAX).into_val(e),
+        );
         assert_eq!(
             c.try_unwind(&actions, &0, &u64::MAX),
             Err(Ok(Error::Limit.into()))
@@ -1490,15 +1596,17 @@ fn recovery_consumes_only_the_missing_repayment_assets() {
     let amount = SEED_ASSETS / 20;
     f.positions(0, amount * 3, amount);
     f.donate(&f.xlm, amount / 2);
-    c.unwind(
-        &vec![
-            e,
-            Action::Swap(f.swap(&f.usdc, &f.xlm, amount / 2)),
-            Action::Repay(f.xlm.clone(), amount),
-        ],
-        &0,
-        &u64::MAX,
+    let actions = vec![
+        e,
+        Action::Swap(f.swap(&f.usdc, &f.xlm, amount / 2)),
+        Action::Repay(f.xlm.clone(), amount),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(e),
     );
+    c.unwind(&actions, &0, &u64::MAX);
     let xlm = c.holdings().iter().find(|h| h.asset == f.xlm).unwrap();
     assert_eq!((xlm.spot, xlm.debt), (0, 0));
 }
@@ -1513,16 +1621,18 @@ fn recovery_allows_partial_deleveraging_while_limits_remain_breached() {
     c.pause();
     e.mock_auths(&[]);
     let equity = c.total_assets();
-    for nonce in 0..2 {
-        c.unwind(
-            &vec![
-                e,
-                Action::Swap(f.swap(&f.usdc, &f.xlm, SEED_ASSETS / 10)),
-                Action::Repay(f.xlm.clone(), SEED_ASSETS / 10),
-            ],
-            &nonce,
-            &u64::MAX,
+    let actions = vec![
+        e,
+        Action::Swap(f.swap(&f.usdc, &f.xlm, SEED_ASSETS / 10)),
+        Action::Repay(f.xlm.clone(), SEED_ASSETS / 10),
+    ];
+    for nonce in 0..2u64 {
+        f.auth(
+            &f.executor,
+            "unwind",
+            (actions.clone(), nonce, u64::MAX).into_val(e),
         );
+        c.unwind(&actions, &nonce, &u64::MAX);
     }
     assert_eq!(c.total_assets(), equity);
     let debt = c.holdings().iter().find(|h| h.asset == f.xlm).unwrap().debt;
@@ -1539,17 +1649,19 @@ fn recovery_rejects_deleveraging_that_worsens_pool_health() {
     f.positions(0, SEED_ASSETS, SEED_ASSETS);
     let before = c.holdings();
     let state = c.state();
+    let actions = vec![
+        e,
+        Action::Swap(f.swap(&f.usdc, &f.xlm, SEED_ASSETS / 10)),
+        Action::Repay(f.xlm.clone(), SEED_ASSETS / 10),
+        Action::Release(f.usdc.clone(), SEED_ASSETS / 5),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(e),
+    );
     assert_eq!(
-        c.try_unwind(
-            &vec![
-                e,
-                Action::Swap(f.swap(&f.usdc, &f.xlm, SEED_ASSETS / 10)),
-                Action::Repay(f.xlm.clone(), SEED_ASSETS / 10),
-                Action::Release(f.usdc.clone(), SEED_ASSETS / 5),
-            ],
-            &0,
-            &u64::MAX,
-        ),
+        c.try_unwind(&actions, &0, &u64::MAX),
         Err(Ok(Error::Limit.into()))
     );
     assert_eq!(c.holdings(), before);
@@ -1591,11 +1703,13 @@ fn reward_assets_cannot_be_bought_but_can_be_realized() {
     assert_eq!(c.state(), state);
     assert_eq!(c.holdings(), before);
     f.donate(&f.risk, amount);
-    c.unwind(
-        &vec![e, Action::Swap(f.swap(&f.risk, &f.usdc, amount))],
-        &0,
-        &u64::MAX,
+    let actions = vec![e, Action::Swap(f.swap(&f.risk, &f.usdc, amount))];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(e),
     );
+    c.unwind(&actions, &0, &u64::MAX);
     assert_eq!(TokenClient::new(e, &f.risk).balance(&f.vault), 0);
 }
 
@@ -1613,16 +1727,18 @@ fn recovery_rejects_less_debt_when_losses_increase_leverage() {
             .set(&symbol_short!("output"), &(SEED_ASSETS * 99 / 1000));
     });
     let before = c.holdings();
+    let actions = vec![
+        e,
+        Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 10)),
+        Action::Repay(f.xlm.clone(), SEED_ASSETS / 10000),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(e),
+    );
     assert_eq!(
-        c.try_unwind(
-            &vec![
-                e,
-                Action::Swap(f.swap(&f.reserve, &f.usdc, SEED_ASSETS / 10)),
-                Action::Repay(f.xlm.clone(), SEED_ASSETS / 10000),
-            ],
-            &0,
-            &u64::MAX,
-        ),
+        c.try_unwind(&actions, &0, &u64::MAX),
         Err(Ok(Error::Limit.into()))
     );
     assert_eq!(c.holdings(), before);
@@ -1806,6 +1922,11 @@ fn golden_vault_and_share_token_events() {
     let before = c.total_assets();
     let positions = supplied();
     let withdraw = vec![e, Action::Withdraw(f.usdc.clone(), amount)];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (withdraw.clone(), 1u64, u64::MAX).into_val(e),
+    );
     c.unwind(&withdraw, &1, &u64::MAX);
     check(&|| {
         std::vec![

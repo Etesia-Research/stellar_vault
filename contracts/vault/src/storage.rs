@@ -1,5 +1,7 @@
-use crate::types::{Config, Error, Pending, State, Target};
-use soroban_sdk::{contracttype, panic_with_error, Address, Env};
+use crate::types::{Config, Error, Pending, State, Target, SCHEMA};
+use soroban_sdk::{
+    contracttype, panic_with_error, symbol_short, Address, Env, FromVal, Map, Symbol, Val,
+};
 
 pub const TTL_THRESHOLD: u32 = 172_800;
 pub const TTL_EXTEND: u32 = 518_400;
@@ -13,6 +15,8 @@ pub enum Key {
     Allowance(Address, Address),
     Target,
     Pending,
+    Schema,
+    Locked,
 }
 #[contracttype]
 #[derive(Clone)]
@@ -24,6 +28,13 @@ pub struct Allowance {
 #[inline(never)]
 pub fn config(e: &Env) -> Config {
     e.storage().instance().get(&Key::Config).unwrap()
+}
+/// The admin, read from the stored `Config` by its field name and not by decoding the whole value, so that `upgrade`
+/// and `migrate` find it on an earlier and on a later shape of `Config`. Every release keeps the field `admin`.
+#[inline(never)]
+pub fn admin(e: &Env) -> Address {
+    let c: Map<Symbol, Val> = e.storage().instance().get(&Key::Config).unwrap();
+    Address::from_val(e, &c.get(symbol_short!("admin")).unwrap())
 }
 #[inline(never)]
 pub fn state(e: &Env) -> State {
@@ -48,7 +59,32 @@ pub fn pending(e: &Env) -> Pending {
         .unwrap_or_else(|| panic_with_error!(e, Error::Timelock))
 }
 #[inline(never)]
+pub fn schema(e: &Env) -> u32 {
+    e.storage().instance().get(&Key::Schema).unwrap()
+}
+#[inline(never)]
+pub fn locked(e: &Env) -> bool {
+    e.storage().instance().get(&Key::Locked).unwrap_or(false)
+}
+#[inline(never)]
+pub fn ready(e: &Env) {
+    if schema(e) != SCHEMA {
+        panic_with_error!(e, Error::Schema);
+    }
+}
+#[inline(never)]
+pub fn unlocked(e: &Env) {
+    if locked(e) {
+        panic_with_error!(e, Error::Locked);
+    }
+}
+#[inline(never)]
 pub fn enter(e: &Env) {
+    ready(e);
+    guard(e);
+}
+#[inline(never)]
+pub fn guard(e: &Env) {
     if e.storage().instance().get(&Key::Guard).unwrap_or(false) {
         panic_with_error!(e, Error::Reentrant);
     }

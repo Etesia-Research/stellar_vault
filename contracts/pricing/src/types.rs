@@ -2,6 +2,8 @@ use soroban_sdk::{contracterror, contracttype, Address, Symbol, Vec};
 
 pub const SCALE: i128 = 1_000_000_000_000;
 pub const TTL: u32 = 120_960;
+/// The storage layout this code reads and writes, stored apart from `Config`. The feature exists only for the upgrade tests' build and is never set in a release build.
+pub const SCHEMA: u32 = if cfg!(feature = "schema-2") { 2 } else { 1 };
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -16,6 +18,8 @@ pub enum Error {
     Future = 7,
     Stale = 8,
     Overflow = 9,
+    Locked = 10,
+    Schema = 11,
 }
 
 #[contracttype]
@@ -72,4 +76,7 @@ pub struct Diagnostic {
 #[derive(Clone)]
 pub enum Key {
     Config,
+    Authority,
+    Locked,
+    Schema,
 }

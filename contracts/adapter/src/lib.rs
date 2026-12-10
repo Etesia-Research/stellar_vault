@@ -42,7 +42,6 @@ pub trait VaultInterface {
     fn withdraw(e: Env, assets: i128, receiver: Address, owner: Address, operator: Address)
         -> i128;
     fn max_withdraw(e: Env, owner: Address) -> i128;
-    fn collect_fees(e: Env) -> Val;
 }
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
@@ -166,8 +165,7 @@ impl DeFindexStrategyTrait for Adapter {
         if data.is_some() {
             return Err(StrategyError::InvalidArgument);
         }
-        let b = enter(&e, &from)?;
-        VaultClient::new(&e, &b.vault).collect_fees();
+        enter(&e, &from)?;
         leave(&e);
         Ok(())
     }

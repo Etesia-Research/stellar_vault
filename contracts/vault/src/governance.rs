@@ -70,6 +70,7 @@ impl Vault {
     }
     pub fn apply_change(e: Env, hash: BytesN<32>) {
         storage::enter(&e);
+        storage::config(&e).admin.require_auth();
         let p = storage::pending(&e);
         if p.hash != hash || e.ledger().sequence() < p.earliest {
             panic_with_error!(&e, Error::Timelock);
@@ -114,6 +115,7 @@ impl Vault {
         storage::leave(&e);
     }
     pub fn pending_change(e: Env) -> Option<Pending> {
+        storage::ready(&e);
         e.storage().instance().get(&Key::Pending)
     }
 }

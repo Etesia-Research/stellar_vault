@@ -4,9 +4,11 @@ extern crate std;
 use crate::{blend::*, types::*, Vault, VaultClient};
 use soroban_sdk::{
     contract, contractimpl, map, symbol_short,
-    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{
+        Address as _, AuthorizedFunction, AuthorizedInvocation, Ledger, MockAuth, MockAuthInvoke,
+    },
     token::{StellarAssetClient, TokenClient},
-    vec, Address, Env, IntoVal, Map, Vec,
+    vec, Address, Env, IntoVal, Map, Symbol, Vec,
 };
 
 #[contract]
@@ -247,6 +249,106 @@ impl RouterFixture {
     }
 }
 
+pub const VAULT_WASM: &[u8] =
+    include_bytes!("../../../target/wasm32v1-none/release/etesia_vault.wasm");
+pub const VAULT_WASM_2: &[u8] = include_bytes!("../../../target/upgrade/vault-2/etesia_vault.wasm");
+pub const VAULT_WASM_3: &[u8] = include_bytes!("../../../target/upgrade/vault-3/etesia_vault.wasm");
+/// Schema 2 with one more field in `Config`.
+pub const VAULT_WASM_FIELD: &[u8] =
+    include_bytes!("../../../target/upgrade/vault-field/etesia_vault.wasm");
+
+fn leb(w: &[u8], i: &mut usize) -> usize {
+    let (mut value, mut shift) = (0, 0);
+    loop {
+        let b = w[*i];
+        *i += 1;
+        value |= usize::from(b & 0x7f) << shift;
+        if b < 0x80 {
+            return value;
+        }
+        shift += 7;
+    }
+}
+fn bytes<'a>(w: &'a [u8], i: &mut usize) -> &'a [u8] {
+    let n = leb(w, i);
+    *i += n;
+    &w[*i - n..*i]
+}
+fn text(w: &[u8], i: &mut usize) -> std::string::String {
+    std::string::String::from_utf8(bytes(w, i).to_vec()).unwrap()
+}
+/// The payloads of the WASM module's sections with id `id`.
+fn sections(wasm: &[u8], id: u8) -> std::vec::Vec<&[u8]> {
+    let (mut i, mut out) = (8, std::vec::Vec::new());
+    while i < wasm.len() {
+        let section = wasm[i];
+        i += 1;
+        let payload = bytes(wasm, &mut i);
+        if section == id {
+            out.push(payload);
+        }
+    }
+    out
+}
+/// (module, field) of every entry of the WASM import section.
+pub fn wasm_imports(wasm: &[u8]) -> std::vec::Vec<(std::string::String, std::string::String)> {
+    let mut out = std::vec::Vec::new();
+    for s in sections(wasm, 2) {
+        let mut i = 0;
+        for _ in 0..leb(s, &mut i) {
+            let module = text(s, &mut i);
+            let field = text(s, &mut i);
+            // A contract imports host functions only: kind 0 and a type index.
+            assert_eq!(s[i], 0);
+            i += 1;
+            leb(s, &mut i);
+            out.push((module, field));
+        }
+    }
+    out
+}
+/// The function names of the WASM's `contractspecv0` section, sorted.
+pub fn wasm_functions(wasm: &[u8]) -> std::vec::Vec<std::string::String> {
+    use soroban_sdk::xdr::{Limited, Limits, ReadXdr, ScSpecEntry};
+    let mut out = std::vec::Vec::new();
+    for s in sections(wasm, 0) {
+        let mut i = 0;
+        if bytes(s, &mut i) != b"contractspecv0" {
+            continue;
+        }
+        for entry in ScSpecEntry::read_xdr_iter(&mut Limited::new(&s[i..], Limits::none())) {
+            if let ScSpecEntry::FunctionV0(f) = entry.unwrap() {
+                out.push(f.name.0.to_utf8_string_lossy());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+/// The error a failed `require_auth` yields through a `try_` client call: the host narrows every recoverable
+/// non-contract error to this one at the call boundary, so the `Auth` error is seen only in diagnostic events.
+pub fn auth_error() -> soroban_sdk::Error {
+    soroban_sdk::Error::from_type_and_code(
+        soroban_sdk::xdr::ScErrorType::Context,
+        soroban_sdk::xdr::ScErrorCode::InvalidAction,
+    )
+}
+/// Asserts that `r` is the error a failed `require_auth` yields and that the host's diagnostic events name `who` as
+/// the address whose authorization was missing: `auth_error()` alone is also what other host failures yield.
+pub fn refused(e: &Env, r: Result<(), soroban_sdk::Error>, who: &Address) {
+    use soroban_sdk::{
+        xdr::{ContractEventBody, ScError, ScErrorCode, ScVal},
+        TryFromVal,
+    };
+    assert_eq!(r, Err(auth_error()));
+    let who = ScVal::try_from_val(e, &who.to_val()).unwrap();
+    assert!(e.host().get_diagnostic_events().unwrap().0.iter().any(|h| {
+        let ContractEventBody::V0(body) = &h.event.body;
+        body.topics.get(1) == Some(&ScVal::Error(ScError::Auth(ScErrorCode::InvalidAction)))
+            && matches!(&body.data, ScVal::Vec(Some(v)) if v.get(1) == Some(&who))
+    }));
+}
+
 pub struct Fixture {
     pub e: Env,
     pub vault: Address,
@@ -264,17 +366,24 @@ pub struct Fixture {
     pub pair: Address,
     pub pool: Address,
 }
+fn router_venue(e: &Env, _: &Address, tokens: &[Address]) -> (Address, Vec<Address>) {
+    let router = e.register(RouterFixture, ());
+    for t in tokens {
+        StellarAssetClient::new(e, t).mint(&router, &(SEED_ASSETS * 1000));
+    }
+    (router, vec![e, Address::generate(e)])
+}
 impl Fixture {
     pub fn new(pool: bool, borrowing: bool) -> Self {
         let e = Env::default();
         e.cost_estimate().budget().reset_unlimited();
-        Self::with_venue(e, pool, borrowing, |e, _, tokens| {
-            let router = e.register(RouterFixture, ());
-            for t in tokens {
-                StellarAssetClient::new(e, t).mint(&router, &(SEED_ASSETS * 1000));
-            }
-            (router, vec![e, Address::generate(e)])
-        })
+        Self::with_venue(e, pool, borrowing, router_venue)
+    }
+    /// The fixture of `new` around a vault registered from a WASM build instead of the native code.
+    pub fn from_wasm(wasm: &[u8], pool: bool, borrowing: bool) -> Self {
+        let e = Env::default();
+        e.cost_estimate().budget().reset_unlimited();
+        Self::build(e, pool, borrowing, router_venue, Some(wasm))
     }
     /// Builds the fixture around a swap venue. `venue` gets the admin and the four tokens and
     /// returns the aggregator and the pairs a hop may name; `pair` is the first of them.
@@ -283,6 +392,15 @@ impl Fixture {
         pool: bool,
         borrowing: bool,
         venue: impl FnOnce(&Env, &Address, &[Address]) -> (Address, Vec<Address>),
+    ) -> Self {
+        Self::build(e, pool, borrowing, venue, None)
+    }
+    fn build(
+        e: Env,
+        pool: bool,
+        borrowing: bool,
+        venue: impl FnOnce(&Env, &Address, &[Address]) -> (Address, Vec<Address>),
+        wasm: Option<&[u8]>,
     ) -> Self {
         e.ledger().with_mut(|l| {
             l.timestamp = 1_000_000;
@@ -382,7 +500,14 @@ impl Fixture {
             max_debt_bps: if borrowing { 5000 } else { 0 },
             min_health_bps: 12500,
         };
-        let vault = e.register(Vault, (config, admin.clone()));
+        let vault = match wasm {
+            Some(w) => {
+                // A WASM constructor runs below the host's create-contract call: its auths are not root auths.
+                e.mock_all_auths_allowing_non_root_auth();
+                e.register(w, (config, admin.clone()))
+            }
+            None => e.register(Vault, (config, admin.clone())),
+        };
         e.mock_auths(&[]);
         Self {
             e,
@@ -415,6 +540,25 @@ impl Fixture {
                 sub_invokes: &[],
             },
         }]);
+    }
+    /// What `e.auths()` holds after a call that `who`'s exact entry for `function(args)` authorized.
+    pub fn authorized(
+        &self,
+        who: &Address,
+        function: &str,
+        args: Vec<soroban_sdk::Val>,
+    ) -> std::vec::Vec<(Address, AuthorizedInvocation)> {
+        std::vec![(
+            who.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    self.vault.clone(),
+                    Symbol::new(&self.e, function),
+                    args,
+                )),
+                sub_invocations: std::vec![],
+            },
+        )]
     }
     pub fn deposit(&self, amount: i128) -> i128 {
         self.e.mock_all_auths();

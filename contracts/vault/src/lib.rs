@@ -9,6 +9,7 @@ pub mod pricing;
 mod storage;
 mod token;
 pub mod types;
+mod upgrade;
 
 use math::{add, mul_div, nonnegative, positive};
 use soroban_sdk::{
@@ -44,6 +45,51 @@ fn flow_event(
         #[allow(deprecated)]
         e.events()
             .publish((symbol_short!("withdraw"), operator, to, from), data);
+    }
+}
+#[inline(never)]
+fn validate(e: &Env, config: &Config) {
+    fees::validate(e, &config.fees);
+    if config.assets.is_empty()
+        || config.assets.len() > 8
+        || config.route_contracts.len() > 16
+        || config.pool_assets.len() > 7
+        || config.max_price_age == 0
+        || config.max_price_age > 3600
+        || config.max_slippage_bps > 100
+        || config.max_leg_bps > 2_000
+        || config.max_turnover_bps > 10_000
+        || config.max_loss_bps > 200
+        || config.max_debt_bps > 5_000
+        || config.min_health_bps < 12_500
+        || config.cooldown == 0
+    {
+        panic_with_error!(e, Error::Invalid);
+    }
+    let mut previous: Option<Address> = None;
+    let mut usdc = false;
+    for a in config.assets.iter() {
+        if a.decimals > 12 || previous.as_ref().map(|p| *p >= a.address).unwrap_or(false) {
+            panic_with_error!(e, Error::Invalid);
+        }
+        if TokenClient::new(e, &a.address).decimals() != a.decimals {
+            panic_with_error!(e, Error::Invalid);
+        }
+        if a.kind == AssetKind::Settlement {
+            if a.address != config.usdc || a.decimals != 7 {
+                panic_with_error!(e, Error::Invalid);
+            }
+            usdc = true;
+        }
+        previous = Some(a.address);
+    }
+    if !usdc || (config.pool.is_none() && !config.pool_assets.is_empty()) {
+        panic_with_error!(e, Error::Invalid);
+    }
+    for a in config.pool_assets.iter() {
+        if !config.assets.iter().any(|x| x.address == a) {
+            panic_with_error!(e, Error::Invalid);
+        }
     }
 }
 fn enter_flow(e: &Env, issue: bool) -> (i128, State) {
@@ -120,49 +166,9 @@ impl Vault {
         if seed_from != config.admin {
             seed_from.require_auth();
         }
-        fees::validate(&e, &config.fees);
-        if config.assets.is_empty()
-            || config.assets.len() > 8
-            || config.route_contracts.len() > 16
-            || config.pool_assets.len() > 7
-            || config.max_price_age == 0
-            || config.max_price_age > 3600
-            || config.max_slippage_bps > 100
-            || config.max_leg_bps > 2_000
-            || config.max_turnover_bps > 10_000
-            || config.max_loss_bps > 200
-            || config.max_debt_bps > 5_000
-            || config.min_health_bps < 12_500
-            || config.cooldown == 0
-        {
-            panic_with_error!(&e, Error::Invalid);
-        }
-        let mut previous: Option<Address> = None;
-        let mut usdc = false;
-        for a in config.assets.iter() {
-            if a.decimals > 12 || previous.as_ref().map(|p| *p >= a.address).unwrap_or(false) {
-                panic_with_error!(&e, Error::Invalid);
-            }
-            if TokenClient::new(&e, &a.address).decimals() != a.decimals {
-                panic_with_error!(&e, Error::Invalid);
-            }
-            if a.kind == AssetKind::Settlement {
-                if a.address != config.usdc || a.decimals != 7 {
-                    panic_with_error!(&e, Error::Invalid);
-                }
-                usdc = true;
-            }
-            previous = Some(a.address);
-        }
-        if !usdc || (config.pool.is_none() && !config.pool_assets.is_empty()) {
-            panic_with_error!(&e, Error::Invalid);
-        }
-        for a in config.pool_assets.iter() {
-            if !config.assets.iter().any(|x| x.address == a) {
-                panic_with_error!(&e, Error::Invalid);
-            }
-        }
+        validate(&e, &config);
         e.storage().instance().set(&Key::Config, &config);
+        e.storage().instance().set(&Key::Schema, &SCHEMA);
         storage::enter(&e);
         let before = pricing::spot(&e, &config.usdc);
         TokenClient::new(&e, &config.usdc).transfer(
@@ -204,36 +210,47 @@ impl Vault {
         storage::leave(&e);
     }
     pub fn config(e: Env) -> Config {
+        storage::ready(&e);
         storage::config(&e)
     }
     pub fn state(e: Env) -> State {
+        storage::ready(&e);
         storage::state(&e)
     }
     pub fn holdings(e: Env) -> Vec<Holding> {
+        storage::ready(&e);
         pricing::holdings(&e, true)
     }
     pub fn query_asset(e: Env) -> Address {
+        storage::ready(&e);
         storage::config(&e).usdc
     }
     pub fn total_supply(e: Env) -> i128 {
+        storage::ready(&e);
         storage::state(&e).supply
     }
     pub fn total_assets(e: Env) -> i128 {
+        storage::ready(&e);
         pricing::equity(&e)
     }
     pub fn balance(e: Env, id: Address) -> i128 {
+        storage::ready(&e);
         storage::balance(&e, &id)
     }
-    pub fn decimals(_e: Env) -> u32 {
+    pub fn decimals(e: Env) -> u32 {
+        storage::ready(&e);
         12
     }
     pub fn name(e: Env) -> String {
+        storage::ready(&e);
         TokenUtils::new(&e).metadata().get_metadata().name
     }
     pub fn symbol(e: Env) -> String {
+        storage::ready(&e);
         TokenUtils::new(&e).metadata().get_metadata().symbol
     }
     pub fn allowance(e: Env, from: Address, spender: Address) -> i128 {
+        storage::ready(&e);
         storage::allowance(&e, &from, &spender)
     }
     pub fn approve(e: Env, from: Address, spender: Address, amount: i128, expiration_ledger: u32) {
@@ -292,32 +309,39 @@ impl Vault {
         storage::leave(&e);
     }
     pub fn convert_to_shares(e: Env, assets: i128) -> i128 {
+        storage::ready(&e);
         nonnegative(&e, assets);
         let a = pricing::positive_equity(&e);
         mul_div(&e, assets, fees::preview(&e, a).supply, a, false)
     }
     pub fn convert_to_assets(e: Env, shares: i128) -> i128 {
+        storage::ready(&e);
         nonnegative(&e, shares);
         let a = pricing::positive_equity(&e);
         mul_div(&e, shares, a, fees::preview(&e, a).supply, false)
     }
     pub fn preview_deposit(e: Env, assets: i128) -> i128 {
+        storage::ready(&e);
         Self::convert_to_shares(e, assets)
     }
     pub fn preview_redeem(e: Env, shares: i128) -> i128 {
+        storage::ready(&e);
         Self::convert_to_assets(e, shares)
     }
     pub fn preview_mint(e: Env, shares: i128) -> i128 {
+        storage::ready(&e);
         nonnegative(&e, shares);
         let a = pricing::positive_equity(&e);
         mul_div(&e, shares, a, fees::preview(&e, a).supply, true)
     }
     pub fn preview_withdraw(e: Env, assets: i128) -> i128 {
+        storage::ready(&e);
         nonnegative(&e, assets);
         let a = pricing::positive_equity(&e);
         mul_div(&e, assets, fees::preview(&e, a).supply, a, true)
     }
     pub fn max_deposit(e: Env, receiver: Address) -> i128 {
+        storage::ready(&e);
         if storage::state(&e).paused
             || receiver == e.current_contract_address()
             || pricing::equity_result(&e).map(|a| a <= 0).unwrap_or(true)
@@ -328,6 +352,7 @@ impl Vault {
         }
     }
     pub fn max_mint(e: Env, receiver: Address) -> i128 {
+        storage::ready(&e);
         let max = Self::max_deposit(e.clone(), receiver);
         if max == 0 {
             0
@@ -336,9 +361,11 @@ impl Vault {
         }
     }
     pub fn liquid_assets(e: Env) -> i128 {
+        storage::ready(&e);
         pricing::spot(&e, &storage::config(&e).usdc)
     }
     pub fn max_withdraw(e: Env, owner: Address) -> i128 {
+        storage::ready(&e);
         if owner == e.current_contract_address()
             || pricing::equity_result(&e).map(|a| a <= 0).unwrap_or(true)
             || pricing::holdings(&e, true)
@@ -350,6 +377,7 @@ impl Vault {
         Self::convert_to_assets(e.clone(), storage::balance(&e, &owner)).min(Self::liquid_assets(e))
     }
     pub fn max_redeem(e: Env, owner: Address) -> i128 {
+        storage::ready(&e);
         let max = Self::max_withdraw(e.clone(), owner.clone());
         if max == 0 {
             0
@@ -469,6 +497,7 @@ impl Vault {
     }
     pub fn collect_fees(e: Env) -> State {
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         let a = pricing::equity(&e);
         let s = fees::settle(&e, Some(a), false);
         storage::leave(&e);
@@ -476,6 +505,7 @@ impl Vault {
     }
     pub fn checkpoint_fees(e: Env) -> State {
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         let s = fees::settle(&e, None, true);
         storage::leave(&e);
         s
@@ -545,6 +575,7 @@ impl Vault {
             panic_with_error!(&e, Error::Limit);
         }
         storage::enter(&e);
+        storage::config(&e).executor.require_auth();
         for owner in owners.iter() {
             let k = Key::Balance(owner.clone());
             if e.storage().persistent().has(&k) {
@@ -570,8 +601,14 @@ impl Vault {
 }
 
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
+mod configure_tests;
+#[cfg(test)]
 mod soroswap_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
+#[cfg(test)]
+mod upgrade_tests;
