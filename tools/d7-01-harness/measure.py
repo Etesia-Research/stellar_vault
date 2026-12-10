@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """D7-01 harness: the scenario runner (prototype-design.md sections 4 and 5; profiles: handoff-07/design-stage-1.md section 3).
 
-usage: measure.py <node> --profile release1|revision [--build FOLDER] [--rows ROW ...] [--label LABEL]
+usage: measure.py <node> --profile release1|revision [--build FOLDER] [--rows ROW ...] [--label LABEL] [--exits | --dfx | --killswitch | --flatten] [--out FOLDER]
 
 On a node with stack.json and venues.json (stack.py, stack_venues.py): deploys a fresh price provider and Etesia vault
 from the build folder (default target/d7-05, each file checked against its SHA256SUMS). Profile `release1` (the release
@@ -12,9 +12,13 @@ transaction is a row: prices refreshed, state read, the build-only envelope simu
 node's simulateTransaction, simmem default, simmem --lift), sent (from the node's simulation, or from the --lift
 envelope when the node's simulation fails on budget), its receipt and the state after recorded. A row whose node
 simulation fails on a contract error is a rule revert: written to rule-reverts.md and the run stops.
-`--rows` names rows to stop after (the run goes in order).
+`--rows` names rows to stop after (the run goes in order). `--exits` (release1): after close-part-soroswap, with debt
+open, the stage 2 exit rows (design-stage-2.md section 6) in place of close-last-soroswap. `--dfx` (release1): the same
+place, with the adapter and a DeFindex vault deployed: the stage 2 DeFindex rows and `adapter-harvest`. `--killswitch`
+(release1): after close-part-soroswap, the D7-10 rows (Run.killswitch_steps). `--flatten` (release1): a variant without
+the XLM buy, so the debt opened is above spot XLM, and the full flatten with its buy-back (Run.flatten_steps).
 
-Writes runs/<label>/<profile>/<nn>-<row>.json and run.json in the evidence folder (EVIDENCE).
+Writes runs/<label>/<profile>/<nn>-<row>.json and run.json in the evidence folder (EVIDENCE), or in `--out`.
 """
 import argparse
 import base64
@@ -25,13 +29,14 @@ import json
 import math
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from common import Node, ROOT  # noqa: E402
+from common import CAPTIVE_404, Node, ROOT  # noqa: E402
 import defindex  # noqa: E402
 import stack as core  # noqa: E402
 import venues  # noqa: E402
@@ -107,6 +112,28 @@ def footprint_counts(data):
             'kinds': sorted({next(iter(k)) for k in keys})}
 
 
+def contract_events_of(events, contract):
+    """Count and XDR bytes (as simmem/check.py contract_events) of the contract events that `contract` published."""
+    raw_id = base64.b32decode(contract)[1:33]
+    count = size = 0
+    for e in events:
+        raw = base64.b64decode(e)
+        successful, _, has_id = struct.unpack('>III', raw[:12])
+        if has_id and raw[12:44] == raw_id and successful and struct.unpack('>I', raw[44:48])[0] == 1:
+            count, size = count + 1, size + len(raw) - 4
+    return {'count': count, 'xdr_bytes': size}
+
+
+def _events(tx):
+    """The contract events of an applied transaction (getTransaction, xdrFormat json), as {contract, topics, data}."""
+    out = []
+    for group in (tx.get('events') or {}).get('contractEventsJson') or []:
+        for e in group:
+            body = e['body']['v0']
+            out.append({'contract': e.get('contract_id'), 'topics': body['topics'], 'data': body['data']})
+    return out
+
+
 def error_code(text):
     """'Error(Contract, #15)' and the like from a simulation error."""
     import re
@@ -115,17 +142,22 @@ def error_code(text):
 
 
 class Run:
-    def __init__(self, node, profile, build, label):
+    def __init__(self, node, profile, build, label, exits=False, out=None, dfx=False, killswitch=False, flatten=False):
         self.n = n = Node(node)
         self.profile = profile
         self.build = VAULT / build
         self.label = label
+        self.exits = exits
+        self.with_dfx = profile == 'revision' or dfx
+        self.killswitch = killswitch
+        self.flatten_variant = flatten
+        self.price_moves = []
         self.stack = json.loads((n.data / 'stack.json').read_text())
         self.venues = json.loads((n.data / 'venues.json').read_text())
         assert self.stack['aggregator']['config']['aqua_router'] == self.venues['venues']['Aqua']['router']
         self.tokens = {s: self.stack['tokens'][s] for s in ('USDC', 'XLM', 'AQUA', 'USTRY')}
         self.pool = self.stack['blend']['pool']
-        self.out = EVIDENCE / 'runs' / label / profile
+        self.out = Path(out) if out else EVIDENCE / 'runs' / label / profile
         if self.out.exists():
             shutil.rmtree(self.out)
         self.out.mkdir(parents=True)
@@ -185,7 +217,7 @@ class Run:
         self.payee = n.new_identity(f'{self.tag}-payee', xlm=1000)
         defindex.trust_usdc(n, t['USDC'], f'{self.tag}-payee')
         self.unmeasured.append({'what': 'payee identity, USDC trustline', 'address': self.payee})
-        if self.profile == 'revision':
+        if self.with_dfx:
             self.user = f'{self.tag}-user'
             n.new_identity(self.user, xlm=1000)
             defindex.trust_usdc(n, t['USDC'], self.user)
@@ -277,11 +309,19 @@ class Run:
         """The node's simulateTransaction, simmem default and simmem --lift, back to back; again (up to 5 times) until
         the node's simulation and simmem default ran at one ledger."""
         for attempt in range(1, 11):
-            before = self.n.simulate(xdr, xdr_format=None)
-            default = run_simmem(self.n, xdr)
-            after = self.n.simulate(xdr, xdr_format=None)
-            node = next((x for x in (after, before) if x.get('latestLedger') == default.get('ledger')), after)
-            lift = run_simmem(self.n, xdr, lift=True)
+            try:
+                before = self.n.simulate(xdr, xdr_format=None)
+                default = run_simmem(self.n, xdr)
+                after = self.n.simulate(xdr, xdr_format=None)
+                node = next((x for x in (after, before) if x.get('latestLedger') == default.get('ledger')), after)
+                lift = run_simmem(self.n, xdr, lift=True)
+            except RuntimeError as e:  # the RPC's transient captive-core 404: simulated again
+                if CAPTIVE_404 not in str(e) or attempt == 10:
+                    raise
+                continue
+            if CAPTIVE_404 in json.dumps([before, default, after, lift]) and attempt < 10:
+                print('  captive-core 404 in a simulation, simulated again', flush=True)
+                continue
             if node.get('latestLedger') == default.get('ledger'):
                 break
         # Only when the default simulation fails on budget: the same with only the shadow limits raised.
@@ -319,6 +359,8 @@ class Run:
                        footprint_kinds=fp['kinds'], min_resource_fee=int(node['minResourceFee']),
                        event_bytes=simmem_check.contract_events(node.get('events', []))['xdr_bytes'],
                        event_count=simmem_check.contract_events(node.get('events', []))['count'])
+            if self.d:
+                out['adapter_events'] = contract_events_of(node.get('events', []), self.d['adapter'])
             if default.get('ok'):
                 adj = default['adjusted']
                 equal = {k: out[k] == adj[k] for k in ('instructions', 'disk_read_bytes', 'write_bytes', 'footprint_read_only', 'footprint_read_write')}
@@ -401,9 +443,9 @@ class Run:
             out['returned'] = again['stdout']
         return out
 
-    def row(self, name, contract, method, source=ROOT, send=True, expect_error=False, note=None, **args):
+    def row(self, name, contract, method, source=ROOT, send=True, expect_error=False, note=None, refresh=True, **args):
         n = self.n
-        refreshed = core.refresh_prices(n, self.stack)
+        refreshed = core.refresh_prices(n, self.stack) if refresh else None
         before = self.snapshot()
         xdr = n.build_only(contract, method, _source=source, **args)
         sims = self.simulate(xdr)
@@ -477,7 +519,7 @@ class Run:
                 'envelope_bytes', 'min_resource_fee', 'simmem_default_ok', 'simmem_default_error', 'simmem_lift_ok', 'lift_instructions_unadjusted',
                 'lift_memory_bytes', 'node_equals_simmem', 'compared_at_one_ledger', 'from_lift', 'shadow_from', 'shadow_instructions',
                 'shadow_instructions_limit', 'shadow_memory_bytes', 'shadow_memory_bytes_limit', 'shadow_exceeded', 'shadow_same_main_figures',
-                'lift_shadow_ok')} | {'budget_failure': rec['simulation']['budget_failure'],
+                'lift_shadow_ok', 'adapter_events')} | {'budget_failure': rec['simulation']['budget_failure'],
                                                                              'same_ledger': rec['simulation']['same_ledger']},
             'applied': {'sent_from': applied.get('sent_from'), 'status': r.get('status'),
                         **{k: m.get(k) for k in ('cpu_insn', 'mem_byte', 'read_entry', 'write_entry', 'ledger_read_byte', 'ledger_write_byte',
@@ -519,6 +561,7 @@ class Run:
                   'assets': [self.tokens[s] for s in self.order], 'weights': [weights[s] for s in self.order], 'yield_bps': YIELD_BPS,
                   'equity': str(int(n.invoke(self.vault, 'total_assets'))), 'supply': str(int(n.invoke(self.vault, 'total_supply')))}
         rec = self.row(name, self.vault, 'publish_target', target=target)
+        self.last_target = target
         self.target_hash = json.loads(rec['applied']['returned'])
         return rec
 
@@ -583,8 +626,8 @@ class Run:
             return out
         return actions
 
-    def withdraw(self, name, amount, send=True, note=None, expect_error=False):
-        return self.row(name, self.vault, 'withdraw', send=send, note=note, expect_error=expect_error, assets=str(amount),
+    def withdraw(self, name, amount, send=True, note=None, expect_error=False, refresh=True):
+        return self.row(name, self.vault, 'withdraw', send=send, note=note, expect_error=expect_error, refresh=refresh, assets=str(amount),
                         receiver=self.payee, owner=self.n.root, operator=self.n.root)
 
     def deposit(self, name, amount):
@@ -616,13 +659,312 @@ class Run:
         steps = [('setup-deposit', lambda: self.deposit('setup-deposit', DEPOSIT))]
         for name, symbol, bps in (('setup-buy-aqua', 'AQUA', 1000), ('setup-buy-ustry-1', 'USTRY', 1500),
                                   ('setup-buy-ustry-2', 'USTRY', 1500), ('setup-buy-xlm', 'XLM', 500)):
+            if self.flatten_variant and symbol == 'XLM':
+                continue
             steps.append((name, lambda name=name, symbol=symbol, bps=bps: self.execute(name, LONG1, self.buy('soroswap', symbol, bps))))
         steps.append(('setup-supply', lambda: self.execute('setup-supply', LONG1, lambda: self.supply(LONG1))))
+        if self.flatten_variant:
+            return steps + self.flatten_steps()
         for name in ('open-first-soroswap', 'open-next-soroswap'):
             steps.append((name, lambda name=name: self.open(name, 'soroswap', HEDGE)))
         steps.append(('close-part-soroswap', lambda: self.execute('close-part-soroswap', LONG1, self.close_short('soroswap'))))
+        if self.exits:
+            return steps + self.exit_steps()
+        if self.with_dfx:
+            return steps + self.dfx_stage2_steps()
+        if self.killswitch:
+            return steps + self.killswitch_steps()
         steps.append(('close-last-soroswap', lambda: self.execute('close-last-soroswap', LONG1, self.close_short('soroswap', last=True))))
         return steps
+
+    # ---- stage 2, D7-10: unwind exemption and the auction-deletion request ----
+    def killswitch_steps(self):
+        """After close-part-soroswap: close-last-soroswap; two opens again; `unwind-flatten-soroswap` as specified
+        ([buy-back of the whole debt, Repay all, Release all], simulated; sent only if it passes) and, if it reverts,
+        `unwind-flatten-held` ([Repay all from the XLM held, Release all], sent); two opens again; the pool oracle's and
+        the marks' XLM price raised until pool health is 0.95 and a liquidation auction opened (`new_auction`); then
+        `unwind-auction-soroswap` as specified ([buy-back, Repay, Release], simulated) and `unwind-auction-held` ([Repay
+        half the debt from XLM held, Release a quarter of the collateral], sent, carries request 9); `repay-no-auction`
+        (repay 2% of the debt, the same shape without an auction); the price raised again and a second auction;
+        `close-auction-soroswap` (repay half the debt from XLM held, carries request 9). The XLM price is put back last."""
+        steps = [('close-last-soroswap', lambda: self.execute('close-last-soroswap', LONG1, self.close_short('soroswap', last=True)))]
+        for i in (1, 2):
+            steps.append((f'setup-reopen-{i}', lambda i=i: self.open(f'setup-reopen-{i}', 'soroswap', HEDGE)))
+        steps.append(('unwind-flatten-soroswap', self.flatten))
+        for i in (3, 4):
+            steps.append((f'setup-reopen-{i}', lambda i=i: self.open(f'setup-reopen-{i}', 'soroswap', HEDGE)))
+        steps += [('setup-auction-1', self.open_auction),
+                  ('unwind-auction-soroswap', self.unwind_auction),
+                  ('repay-no-auction', lambda: self.auction_row('repay-no-auction', 'repay', self.repay_args(Fraction(2, 100)))),
+                  ('setup-auction-2', self.open_auction),
+                  ('close-auction-soroswap', lambda: self.auction_row('close-auction-soroswap', 'repay', self.repay_args(Fraction(1, 2)))),
+                  ('setup-restore-price', self.restore_xlm_price)]
+        return steps
+
+    def positions(self):
+        h = self.snapshot()['holdings']
+        return h['XLM']['debt'], h['USDC']['collateral']
+
+    def unwind(self, name, legs, expect_error=False, note=None):
+        n = self.n
+        return self.auction_row(name, 'unwind', {'actions': legs, 'nonce': n.invoke(self.vault, 'state')['nonce'], 'deadline': n.now() + 600},
+                                expect_error=expect_error, note=note)
+
+    def buy_back(self, xlm):
+        """Swap USDC -> XLM over Soroswap for `xlm` XLM (fees and impact covered as in close_short)."""
+        return self.swap('soroswap', 'USDC', 'XLM', math.ceil(Fraction(xlm) * PRICE['XLM'] * Fraction(1007, 1000)))
+
+    def flatten(self):
+        debt, coll = self.positions()
+        t = self.tokens
+        self.flatten_size = {'xlm_debt': debt, 'usdc_collateral': coll, 'equity': self.equity(), 'spot_xlm': self.snapshot()['holdings']['XLM']['spot'],
+                             'max_leg_bps': self.config['max_leg_bps']}
+        print('  flatten size', self.flatten_size, flush=True)
+        legs = [{'Repay': [t['XLM'], str(debt * 101 // 100)]}, {'Release': [t['USDC'], str(coll * 101 // 100)]}]
+        spec = self.unwind('unwind-flatten-soroswap', [self.buy_back(debt)] + legs, expect_error=True,
+                           note='as specified: buy-back of the whole debt, Repay all, Release all')
+        if spec['simulation']['figures']['node_ok']:
+            return spec
+        return self.unwind('unwind-flatten-held', legs, note='Repay all from the XLM held, Release all (no buy-back)')
+
+    def unwind_auction(self):
+        debt, coll = self.positions()
+        t = self.tokens
+        legs = [{'Repay': [t['XLM'], str(debt // 2)]}, {'Release': [t['USDC'], str(coll // 4)]}]
+        spec = self.unwind('unwind-auction-soroswap', [self.buy_back(debt // 2)] + legs, expect_error=True,
+                           note='as specified: buy-back from spot USDC, Repay half the debt, Release a quarter of the collateral')
+        if spec['simulation']['figures']['node_ok']:
+            return spec
+        return self.unwind('unwind-auction-held', legs, note='Repay half the debt from the XLM held, Release a quarter of the collateral')
+
+    def repay_args(self, share):
+        return {'asset': self.tokens['XLM'], 'amount': str(int(self.positions()[0] * share))}
+
+    def auction(self):
+        """get_auction(0, vault): the auction, or the error the pool answers when there is none."""
+        try:
+            return {'open': True, 'auction': self.n.invoke(self.pool, 'get_auction', auction_type=0, user=self.vault)}
+        except RuntimeError as e:
+            return {'open': False, 'error': str(e).strip().splitlines()[-1][:300]}
+
+    def auction_row(self, name, method, args, expect_error=False, note=None):
+        """A row of the vault's `method` with the auction state and the row's contract events (decoded) recorded."""
+        before = self.auction()
+        rec = self.row(name, self.vault, method, expect_error=expect_error, note=note, **args)
+        after = self.auction()
+        node = rec['simulation']['node_simulateTransaction']
+        events = []
+        for e in ([] if 'error' in node else node.get('events', [])):
+            raw = base64.b64decode(e)
+            successful, _, has_id = struct.unpack('>III', raw[:12])
+            if successful and struct.unpack('>I', raw[12 + 32 * has_id:16 + 32 * has_id])[0] == 1:
+                body = simmem_check.decode(self.n, 'DiagnosticEvent', e)['event']
+                events.append({'contract': body.get('contract_id'), 'topics': body['body']['v0']['topics'], 'xdr_bytes': len(raw) - 4})
+        extra = {'auction_before': before, 'auction_after': after, 'contract_events': events,
+                 'health_before': rec['state_before']['health'], 'health_after': (rec.get('state_after') or {}).get('health')}
+        self.rows[-1].update(extra)
+        print('  ', name, 'auction', before['open'], '->', after['open'], 'health', extra['health_before']['health_bps'], '->',
+              (extra['health_after'] or {}).get('health_bps'), flush=True)
+        return rec
+
+    def move_xlm_price(self, factor, why):
+        """Both feeds' XLM price times `factor` (feed A: the vault's marks; feed B: the pool's oracle), written as a new
+        round at the next 300 s grid point (each feed refuses a timestamp at or below its last; the pool's
+        oracle-aggregator refuses a round more than max_dev 60% from the one before)."""
+        n, feeds = self.n, self.stack['feeds']
+        last = max(int(n.invoke(feeds[k]['contract'], 'last_timestamp')) for k in ('A', 'B'))
+        while n.now() // core.RESOLUTION * core.RESOLUTION <= last:
+            time.sleep(5)
+        old = {}
+        for k in ('A', 'B'):
+            i = str(feeds[k]['ours']['XLM']['index'])
+            old[k] = int(feeds[k]['prices'][i])
+            feeds[k]['prices'][i] = int(Fraction(old[k]) * factor)
+        assert abs(Fraction(feeds['B']['prices'][str(feeds['B']['ours']['XLM']['index'])], old['B']) - 1) <= Fraction(60, 100)
+        written = core.refresh_prices(n, self.stack)
+        move = {'why': why, 'factor': str(factor), 'xlm_price_14_decimals': {k: [old[k], int(feeds[k]['prices'][str(feeds[k]['ours']['XLM']['index'])])] for k in old},
+                'rounds_written': written, 'pool_oracle_lastprice_xlm': n.invoke(self.stack['blend_oracle']['contract'], 'lastprice',
+                                                                               asset={'Stellar': self.tokens['XLM']}),
+                'vault_health': self.health(n.invoke(self.pool, 'get_positions', address=self.vault))}
+        self.price_moves.append(move)
+        print('  price moved', json.dumps(move)[:400], flush=True)
+        return move
+
+    def open_auction(self):
+        """Pool health (pool oracle) brought to 0.95 by raising XLM, then `new_auction(0, vault, [XLM], [USDC], percent)`
+        from the root (no authorization needed): the first of 50, 40, 60, 30, 70 the pool accepts (post-liquidation
+        health estimate in [1.03, 1.15])."""
+        n, t = self.n, self.tokens
+        hf = self.health(n.invoke(self.pool, 'get_positions', address=self.vault))['health_bps']
+        move = self.move_xlm_price(Fraction(hf, 9_500), f'pool health {hf} bps -> 9,500')
+        tried = []
+        for percent in (50, 40, 60, 30, 70):
+            try:
+                data = n.invoke(self.pool, 'new_auction', auction_type=0, user=self.vault, bid=[t['XLM']], lot=[t['USDC']], percent=percent)
+                tried.append({'percent': percent, 'accepted': True, 'auction': data})
+                break
+            except RuntimeError as e:
+                tried.append({'percent': percent, 'accepted': False, 'error': str(e).strip().splitlines()[-1][:300]})
+        assert tried[-1]['accepted'], tried
+        record = {'price_move': move, 'new_auction': {'contract': self.pool, 'source': 'root', 'args': {
+            'auction_type': 0, 'user': self.vault, 'bid': [t['XLM']], 'lot': [t['USDC']]}, 'tried': tried}, 'get_auction': self.auction()}
+        self.unmeasured.append({'what': 'liquidation auction opened', **record})
+        self.auctions = getattr(self, 'auctions', []) + [record]
+        print('  auction opened', json.dumps(tried)[:300], flush=True)
+
+    def restore_xlm_price(self):
+        """The feeds' XLM price back to the stack's (stack.json), at the next grid point."""
+        saved = json.loads((self.n.data / 'stack.json').read_text())['feeds']
+        feeds = self.stack['feeds']
+        now = Fraction(int(feeds['B']['prices'][str(feeds['B']['ours']['XLM']['index'])]))
+        target = Fraction(int(saved['B']['prices'][str(saved['B']['ours']['XLM']['index'])]))
+        if now != target:
+            self.move_xlm_price(target / now, 'back to the stack price')
+
+    # ---- stage 2, D7-10, variant `--flatten`: debt above spot XLM, the full flatten with its buy-back ----
+    def flatten_steps(self):
+        """After setup-supply, with no XLM bought (spot XLM 0): `open-short-soroswap`, one execute against HEDGE of
+        [Collateral USDC 2% of equity, Borrow XLM 1%, the XLM sold for USDC, 2% of equity of USDC into USTRY (far below its
+        target): the leg that makes the total distance fall]; `unwind-flatten-soroswap` as specified ([buy-back of the
+        whole shortfall, Repay all, Release all]; simulated, sent only if it passes); `unwind-flatten-residual` (the same
+        legs with the buy-back 1 XLM short of the shortfall, its Repay exactly the XLM bought, the collateral released down
+        to 10 USDC; sent); `setup-reopen-1` (the opening plan again); auction 1; `unwind-auction-soroswap` ([buy-back of
+        half the shortfall from spot USDC, Repay of exactly the XLM bought, Release a quarter of the collateral]; sent).
+        The XLM price is put back last."""
+        self.flatten_record = {'distance': 'execution.rs distance() recomputed by the harness from the state reads at the '
+                                           'test marks (PRICE), USDC units; not a vault read', 'openings': [], 'flattens': []}
+        return [('open-short-soroswap', lambda: self.open_debt('open-short-soroswap')),
+                ('unwind-flatten-soroswap', self.flatten_whole),
+                ('unwind-flatten-residual', self.flatten_residual),
+                ('setup-reopen-1', lambda: self.open_debt('setup-reopen-1')),
+                ('setup-auction-1', self.open_auction),
+                ('unwind-auction-soroswap', self.unwind_auction_bought),
+                ('setup-restore-price', self.restore_xlm_price)]
+
+    def distance(self, weights, snap):
+        """execution.rs distance() at the test marks: sum over assets of |net value - equity x weight|, plus the USDC
+        supply's distance to the yield limit."""
+        h, equity = snap['holdings'], snap['equity']
+        total = 0
+        for sym in self.order:
+            x = h[sym]
+            net = math.floor((x['spot'] + x['supply'] + x['collateral']) * PRICE[sym]) - math.ceil(x['debt'] * PRICE[sym])
+            total += abs(net - equity * weights[sym] // 10_000)
+        trend = weights['AQUA'] + weights['XLM'] - 250
+        return total + abs(h['USDC']['supply'] - equity * (9_500 - trend) * YIELD_BPS // 10**8)
+
+    def open_debt(self, name):
+        def actions():
+            debt = self.equity() * 2 * SLICE_BPS // 10_000               # USDC value of the debt: 1% of equity, the two stage 1 opens
+            borrow = int(Fraction(debt) / PRICE['XLM'])
+            return [{'Collateral': [self.tokens['USDC'], str(2 * debt)]}, {'Borrow': [self.tokens['XLM'], str(borrow)]},
+                    self.swap('soroswap', 'XLM', 'USDC', borrow), self.swap('soroswap', 'USDC', 'USTRY', 2 * debt)]
+        # The buys leave the USTRY/USDC pair about 0.6% above the mark, so the USTRY leg filled below its minimum (99% of
+        # the mark value) in attempt 1 (runs/flatten-attempt-1): the pairs are put back at the marks first.
+        self.restore_prices()
+        rec = self.execute(name, HEDGE, actions)
+        tx = self.n.rpc('getTransaction', hash=rec['applied']['receipt']['hash'], xdrFormat='json')
+        opening = {'row': name, 'target_published': self.last_target, 'target_hash': self.target_hash, 'weights': HEDGE,
+                   'plan': rec['call']['args']['plan'], 'plan_events': [e for e in _events(tx) if {'symbol': 'plan'} in e['topics']],
+                   'distance_before': self.distance(HEDGE, rec['state_before']), 'distance_after': self.distance(HEDGE, rec['state_after']),
+                   'holdings_before': rec['state_before']['holdings'], 'holdings_after': rec['state_after']['holdings'],
+                   'equity_before': rec['state_before']['equity'], 'equity_after': rec['state_after']['equity'],
+                   'health_after': rec['state_after']['health']}
+        self.flatten_record['openings'].append(opening)
+        print('  opened', {k: opening[k] for k in ('distance_before', 'distance_after', 'equity_after')}, flush=True)
+        return rec
+
+    def pair_fill(self):
+        """XLM out of the Soroswap XLM/USDC pair for `amount` USDC through the aggregator at the reserves now: the
+        protocol fee off the input, the pair's 0.3% fee rounded up, then (net - fee) x r_out / (r_in + net - fee). The
+        net x 997 / 1,000 form overstated the fill by 1 and 3 units in attempt 2 (runs/flatten-attempt-2)."""
+        pair = self.stack['soroswap']['pairs']['XLM/USDC']['pair']
+        r0, r1 = (int(x) for x in self.n.invoke(pair, 'get_reserves'))
+        r_in, r_out = (r0, r1) if self.n.invoke(pair, 'token_0') == self.tokens['USDC'] else (r1, r0)
+
+        def fill(amount):
+            net = amount - amount * PROTOCOL_BPS // 10_000
+            net -= -(-net * 3 // 1000)
+            return net * r_out // (r_in + net)
+        return fill
+
+    def usdc_for(self, xlm, fill, cover):
+        """The least USDC whose fill is at least `xlm` (cover), or the most whose fill is at most `xlm`."""
+        lo, hi = 1, math.ceil(xlm * PRICE['XLM'] * 2) + 10
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if fill(mid) >= xlm:
+                hi = mid
+            else:
+                lo = mid + 1
+        return lo if cover or fill(lo) == xlm else lo - 1
+
+    def flatten_sizing(self, name, want, cover):
+        snap = self.snapshot()
+        h = snap['holdings']
+        fill = self.pair_fill()
+        debt, spot = h['XLM']['debt'], h['XLM']['spot']
+        amount = self.usdc_for(want(debt - spot), fill, cover)
+        size = {'row': name, 'sizing_ledger': self.n.rpc('getLatestLedger')['sequence'], 'equity': snap['equity'], 'xlm_debt': debt,
+                'spot_xlm': spot, 'shortfall_xlm': debt - spot, 'usdc_collateral': h['USDC']['collateral'], 'buy_back_usdc': amount,
+                'buy_back_xlm_expected': fill(amount), 'max_leg_bps': self.config['max_leg_bps'],
+                'max_leg_usdc': snap['equity'] * self.config['max_leg_bps'] // 10_000}
+        self.flatten_record['flattens'].append(size)
+        print('  sizing', size, flush=True)
+        return size
+
+    def flatten_whole(self):
+        """As specified: the buy-back the least USDC whose fill covers the shortfall read just before, Repay all, Release
+        all. A buy-back may buy at most the shortfall and the Repay of the whole debt needs it all, so this passes only
+        if the fill equals the shortfall at the ledger it applies in."""
+        size = self.flatten_sizing('unwind-flatten-soroswap', lambda x: x, cover=True)
+        t = self.tokens
+        legs = [self.swap('soroswap', 'USDC', 'XLM', size['buy_back_usdc']), {'Repay': [t['XLM'], str(size['xlm_debt'] * 101 // 100)]},
+                {'Release': [t['USDC'], str(size['usdc_collateral'] * 101 // 100)]}]
+        try:
+            return self.unwind('unwind-flatten-soroswap', legs, expect_error=True,
+                               note='as specified: buy-back of the whole shortfall, Repay all, Release all (sent only if the simulation passes)')
+        except RuleRevert as e:
+            size['applied_error'] = str(e)
+            print('  applied and failed:', e, flush=True)
+
+    def flatten_residual(self):
+        """The same legs with the buy-back 1 XLM short of the shortfall, the Repay exactly the XLM bought, and the
+        collateral released down to 10 USDC (the pool's min_collateral is 5)."""
+        size = self.flatten_sizing('unwind-flatten-residual', lambda x: x - S, cover=False)
+        t = self.tokens
+        legs = [self.swap('soroswap', 'USDC', 'XLM', size['buy_back_usdc']), {'Repay': [t['XLM'], str(size['buy_back_xlm_expected'])]},
+                {'Release': [t['USDC'], str(size['usdc_collateral'] - 10 * S)]}]
+        return self.unwind('unwind-flatten-residual', legs,
+                           note='buy-back 1 XLM short of the shortfall, Repay of the XLM bought, Release of the collateral down to 10 USDC')
+
+    def unwind_auction_bought(self):
+        size = self.flatten_sizing('unwind-auction-soroswap', lambda x: x // 2, cover=False)
+        t = self.tokens
+        legs = [self.swap('soroswap', 'USDC', 'XLM', size['buy_back_usdc']), {'Repay': [t['XLM'], str(size['buy_back_xlm_expected'])]},
+                {'Release': [t['USDC'], str(size['usdc_collateral'] // 4)]}]
+        return self.unwind('unwind-auction-soroswap', legs,
+                           note='auction open: buy-back of half the shortfall from spot USDC, Repay of the XLM bought, Release a quarter of the collateral')
+
+    def exit_steps(self):
+        """Stage 2 (D7-08), debt open: a withdraw from spot (1,000 USDC, as C1), one of spot + 100 USDC (100 released
+        from collateral, as C1 after its drain), a refill deposit (1,100 USDC, so spot is back), then max_withdraw(root)
+        and a withdraw of exactly the amount it returned, sent, with no price refresh in between."""
+        def exact():
+            n = self.n
+            rec = self.row('max-withdraw', self.vault, 'max_withdraw', send=False, owner=n.root)
+            value = int(n.invoke(self.vault, 'max_withdraw', owner=n.root))
+            rec['value'] = self.rows[-1]['value'] = value
+            exact = self.withdraw('max-withdraw-exact', value, refresh=False, note='a withdraw of exactly max_withdraw(root), sent')
+            self.rows[-1]['value'] = value
+            self.max_withdraw_check = {'max_withdraw_root': value, 'max_withdraw_root_at_exact_state_before': exact['state_before']['root_max_withdraw'],
+                                       'exact_withdraw_status': exact['applied']['receipt']['status'], 'state_before': exact['state_before'],
+                                       'state_after': exact['state_after']}
+        return [('withdraw-spot', lambda: self.withdraw('withdraw-spot', 1_000 * S, note='paid from spot USDC, debt open')),
+                ('withdraw-release', lambda: self.withdraw('withdraw-release', self.snapshot()['spot_usdc'] + 100 * S,
+                                                           note='spot + 100 USDC: 100 released from collateral, debt open')),
+                ('setup-refill', lambda: self.deposit('setup-refill', 1_100 * S)),
+                ('max-withdraw-exact', exact)]
 
     def revision_steps(self):
         """The C1 scenario (the `default` variant of D7-01)."""
@@ -713,6 +1055,60 @@ class Run:
         assert balance <= bound, (balance, bound)
         return self.dfx('dfx-rescue', defindex.rescue(d), note=f'adapter balance {balance} <= max_withdraw(adapter) {bound}')
 
+    def rescue_bound_row(self):
+        n, d = self.n, self.d
+        balance, bound = defindex.adapter_balance(n, d), defindex.etesia_max_withdraw(n, d)
+        assert balance > bound, (balance, bound)
+        rec = self.dfx('dfx-rescue-bound', defindex.rescue(d), expect_error=True,
+                       note=f'adapter balance {balance} > max_withdraw(adapter) {bound}')
+        self.rows[-1]['adapter_balance'], self.rows[-1]['etesia_max_withdraw_adapter'] = balance, bound
+        self.rescue_bound = {'adapter_balance': balance, 'etesia_max_withdraw_adapter': bound,
+                             'figures': rec['simulation']['figures'],
+                             'simmem_last_events': rec['simulation']['simmem']['default'].get('last_diagnostic_events'),
+                             'node_error': rec['simulation']['node_simulateTransaction'].get('error')}
+        return rec
+
+    def dfx_stage2_steps(self):
+        """Stage 2 (D7-11), debt open: the C1 DeFindex rows on the release1 vault. After the reinvest, the executor's
+        `adapter-harvest`; then spot USDC brought to 40 (`setup-drain`), so `dfx-withdraw-release` (80 USDC, idle 0)
+        is paid 40 from spot and 40 released from collateral; then `dfx-rescue-bound`, which must revert as a whole with
+        the DeFindex vault's StrategyWithdrawError (#142): a pass, or another error, stops the run."""
+        n, d = self.n, self.d
+
+        def drain():
+            self.drained = self.snapshot()['spot_usdc'] - 40 * S
+            return self.withdraw('setup-drain', self.drained, note='spot USDC brought to 40')
+
+        def bound():
+            rec = self.rescue_bound_row()
+            fig = rec['simulation']['figures']
+            if fig['node_ok'] or 'Contract, #142' not in fig['node_error_codes']:
+                raise RuleRevert(f'dfx-rescue-bound: expected StrategyWithdrawError (#142), got {fig["node_error_codes"] or "a pass"}')
+        return self.dfx_steps() + [
+            ('adapter-harvest', self.harvest),
+            ('setup-drain', drain),
+            ('dfx-withdraw-release', lambda: self.dfx('dfx-withdraw-release', defindex.withdraw(n, d, self.user, amount=80 * S),
+                                                      note='idle 0: the adapter withdraws 80 from Etesia, 40 from spot and 40 released')),
+            ('dfx-rescue-bound', bound)]
+
+    def harvest(self):
+        """`harvest(from = executor, data = None)` on the adapter, sent; its applied HarvestEvent, and the vault's
+        convert_to_assets(10^17) and (10^12) read just before and just after."""
+        n, v = self.n, self.vault
+        reads = lambda: {'convert_to_assets_1e17': int(n.invoke(v, 'convert_to_assets', shares=10**17)),
+                         'convert_to_assets_1e12': int(n.invoke(v, 'convert_to_assets', shares=10**12)),
+                         'latest_ledger': n.rpc('getLatestLedger')['sequence']}
+        before = reads()
+        rec = self.row('adapter-harvest', self.d['adapter'], 'harvest', from_=n.root)
+        after = reads()
+        tx = n.rpc('getTransaction', hash=rec['applied']['receipt']['hash'], xdrFormat='json')
+        events = [e for e in _events(tx) if {'symbol': 'harvest'} in e.get('topics', [])]
+        self.harvest_check = {'applied_ledger': rec['applied']['receipt']['ledger'], 'harvest_events': events,
+                              'reads_before': before, 'reads_after': after}
+        self.rows[-1]['harvest'] = self.harvest_check
+        print('  harvest', json.dumps(self.harvest_check)[:600], flush=True)
+        return rec
+
     def release_steps(self):
         n, d = self.n, self.d
 
@@ -721,25 +1117,13 @@ class Run:
             self.drained = spot - 300 * S
             return self.withdraw('setup-drain', self.drained, note='spot USDC brought to 300')
 
-        def rescue_bound():
-            balance, bound = defindex.adapter_balance(n, d), defindex.etesia_max_withdraw(n, d)
-            assert balance > bound, (balance, bound)
-            rec = self.dfx('dfx-rescue-bound', defindex.rescue(d), expect_error=True,
-                           note=f'adapter balance {balance} > max_withdraw(adapter) {bound}')
-            self.rows[-1]['adapter_balance'], self.rows[-1]['etesia_max_withdraw_adapter'] = balance, bound
-            self.rescue_bound = {'adapter_balance': balance, 'etesia_max_withdraw_adapter': bound,
-                                 'figures': rec['simulation']['figures'],
-                                 'simmem_last_events': rec['simulation']['simmem']['default'].get('last_diagnostic_events'),
-                                 'node_error': rec['simulation']['node_simulateTransaction'].get('error')}
-            return rec
-
         return [
             ('setup-drain', drain),
             ('withdraw-release', lambda: self.withdraw('withdraw-release', self.snapshot()['spot_usdc'] + 100 * S,
                                                        note='spot + 100 USDC: 100 released from collateral')),
             ('dfx-withdraw-release', lambda: self.dfx('dfx-withdraw-release', defindex.withdraw(n, d, self.user, amount=80 * S),
                                                       note='idle 0: the adapter withdraws 80 from Etesia, spot 0: released')),
-            ('dfx-rescue-bound', rescue_bound),
+            ('dfx-rescue-bound', self.rescue_bound_row),
             ('setup-refill', lambda: self.deposit('setup-refill', self.drained + 1_100 * S)),
         ]
 
@@ -768,12 +1152,13 @@ class Run:
             'scenario': {'deposit': DEPOSIT, 'yield_bps': YIELD_BPS, 'slice_bps': SLICE_BPS,
                          **({'long': LONG1, 'hedge': HEDGE, 'buys_bps': {'AQUA': 1000, 'USTRY': 3000, 'XLM': 500}} if self.profile == 'release1'
                             else {'long': LONG, 'short': SHORT}),
-                         'slice_debt_usdc': getattr(self, 'slice_debt_usdc', None), 'swap_minimum': '99% of the input value at the marks + 1 unit'},
+                         'exits': self.exits, 'dfx': self.with_dfx and self.profile == 'release1', 'killswitch': self.killswitch, 'flatten': self.flatten_variant, 'slice_debt_usdc': getattr(self, 'slice_debt_usdc', None), 'swap_minimum': '99% of the input value at the marks + 1 unit'},
             'limits_mainnet': {'instructions': 400_000_000, 'memory_bytes': 41_943_040, 'disk_read_entries': 200, 'write_entries': 200,
                                'footprint_entries': 400, 'disk_read_bytes': 200_000, 'write_bytes': 132_096, 'contract_event_bytes': 16_384,
                                'transaction_bytes': 132_096},
             'unmeasured_transactions': self.unmeasured,
-            'rule_rows': self.rule_rows or None, 'max_withdraw': getattr(self, 'max_withdraw_check', None), 'rescue_bound': getattr(self, 'rescue_bound', None),
+            'harvest': getattr(self, 'harvest_check', None), 'price_moves': self.price_moves or None,
+            'auctions': getattr(self, 'auctions', None), 'flatten_size': getattr(self, 'flatten_size', None), 'flatten_variant': getattr(self, 'flatten_record', None), 'rule_rows': self.rule_rows or None, 'max_withdraw': getattr(self, 'max_withdraw_check', None), 'rescue_bound': getattr(self, 'rescue_bound', None),
             'stopped': stopped, 'rows': self.rows}
         (self.out / 'run.json').write_text(json.dumps(record, indent=1) + '\n')
 
@@ -785,8 +1170,15 @@ def main():
     p.add_argument('--build', default=BUILD, help='build folder with SHA256SUMS, relative to the vault worktree (default %(default)s)')
     p.add_argument('--rows', nargs='*')
     p.add_argument('--label', default=time.strftime('%Y%m%d-%H%M'))
+    p.add_argument('--exits', action='store_true', help='release1: the stage 2 exit rows after close-part-soroswap')
+    p.add_argument('--dfx', action='store_true', help='release1: the stage 2 DeFindex rows after close-part-soroswap')
+    p.add_argument('--killswitch', action='store_true', help='release1: the stage 2 D7-10 rows after close-part-soroswap')
+    p.add_argument('--flatten', action='store_true', help='release1: no XLM buy, debt above spot XLM, the full flatten (Run.flatten_steps)')
+    p.add_argument('--out', help='run folder (default EVIDENCE/runs/<label>/<profile>)')
     a = p.parse_args()
-    run = Run(a.node, a.profile, a.build, a.label)
+    assert not (a.exits or a.dfx or a.killswitch or a.flatten) or a.profile == 'release1'
+    assert a.exits + a.dfx + a.killswitch + a.flatten <= 1
+    run = Run(a.node, a.profile, a.build, a.label, a.exits, a.out, a.dfx, a.killswitch, a.flatten)
     stopped = None
     try:
         run.deploy()
@@ -795,6 +1187,8 @@ def main():
         stopped = f'rule revert: {e}'
         print('RULE REVERT', e, flush=True)
     finally:
+        if run.price_moves:
+            run.restore_xlm_price()
         run.write_run(stopped)
         print('wrote', run.out / 'run.json', flush=True)
     sys.exit(1 if stopped else 0)
