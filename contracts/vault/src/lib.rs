@@ -12,6 +12,7 @@ pub mod types;
 mod upgrade;
 
 use math::{add, mul_div, nonnegative, positive};
+use pricing::Prices;
 use soroban_sdk::{
     contract, contractimpl, map, panic_with_error, symbol_short, token::TokenClient, Address, Env,
     String, Symbol, Vec,
@@ -97,7 +98,7 @@ fn enter_flow(e: &Env, issue: bool) -> (i128, State) {
     if issue && storage::state(e).paused {
         panic_with_error!(e, Error::Paused);
     }
-    let a = pricing::positive_equity(e);
+    let a = pricing::positive_equity(e, &mut Prices::new(e));
     let s = fees::settle(e, Some(a), false);
     (a, s)
 }
@@ -157,6 +158,41 @@ fn exit(e: &Env, assets: i128, shares: i128, receiver: Address, owner: Address, 
     TokenClient::new(e, &c.usdc).transfer(&e.current_contract_address(), &receiver, &assets);
     flow_event(e, false, operator, owner, receiver, assets, shares);
     storage::leave(e);
+}
+fn to_shares(e: &Env, prices: &mut Prices, assets: i128) -> i128 {
+    nonnegative(e, assets);
+    let a = pricing::positive_equity(e, prices);
+    mul_div(e, assets, fees::preview(e, a).supply, a, false)
+}
+fn to_assets(e: &Env, prices: &mut Prices, shares: i128) -> i128 {
+    nonnegative(e, shares);
+    let a = pricing::positive_equity(e, prices);
+    mul_div(e, shares, a, fees::preview(e, a).supply, false)
+}
+fn max_deposit_of(e: &Env, prices: &mut Prices, receiver: &Address) -> i128 {
+    if storage::state(e).paused
+        || *receiver == e.current_contract_address()
+        || pricing::equity_result(e, prices)
+            .map(|a| a <= 0)
+            .unwrap_or(true)
+    {
+        0
+    } else {
+        MAX_AMOUNT / SHARE_MULTIPLIER
+    }
+}
+fn max_withdraw_of(e: &Env, prices: &mut Prices, owner: &Address) -> i128 {
+    if *owner == e.current_contract_address()
+        || pricing::equity_result(e, prices)
+            .map(|a| a <= 0)
+            .unwrap_or(true)
+        || pricing::holdings(e, true)
+            .iter()
+            .any(|h| h.debt > 0 || h.collateral > 0)
+    {
+        return 0;
+    }
+    to_assets(e, prices, storage::balance(e, owner)).min(Vault::liquid_assets(e.clone()))
 }
 
 #[contractimpl]
@@ -231,7 +267,7 @@ impl Vault {
     }
     pub fn total_assets(e: Env) -> i128 {
         storage::ready(&e);
-        pricing::equity(&e)
+        pricing::equity(&e, &mut Prices::new(&e))
     }
     pub fn balance(e: Env, id: Address) -> i128 {
         storage::ready(&e);
@@ -310,15 +346,11 @@ impl Vault {
     }
     pub fn convert_to_shares(e: Env, assets: i128) -> i128 {
         storage::ready(&e);
-        nonnegative(&e, assets);
-        let a = pricing::positive_equity(&e);
-        mul_div(&e, assets, fees::preview(&e, a).supply, a, false)
+        to_shares(&e, &mut Prices::new(&e), assets)
     }
     pub fn convert_to_assets(e: Env, shares: i128) -> i128 {
         storage::ready(&e);
-        nonnegative(&e, shares);
-        let a = pricing::positive_equity(&e);
-        mul_div(&e, shares, a, fees::preview(&e, a).supply, false)
+        to_assets(&e, &mut Prices::new(&e), shares)
     }
     pub fn preview_deposit(e: Env, assets: i128) -> i128 {
         storage::ready(&e);
@@ -331,33 +363,27 @@ impl Vault {
     pub fn preview_mint(e: Env, shares: i128) -> i128 {
         storage::ready(&e);
         nonnegative(&e, shares);
-        let a = pricing::positive_equity(&e);
+        let a = pricing::positive_equity(&e, &mut Prices::new(&e));
         mul_div(&e, shares, a, fees::preview(&e, a).supply, true)
     }
     pub fn preview_withdraw(e: Env, assets: i128) -> i128 {
         storage::ready(&e);
         nonnegative(&e, assets);
-        let a = pricing::positive_equity(&e);
+        let a = pricing::positive_equity(&e, &mut Prices::new(&e));
         mul_div(&e, assets, fees::preview(&e, a).supply, a, true)
     }
     pub fn max_deposit(e: Env, receiver: Address) -> i128 {
         storage::ready(&e);
-        if storage::state(&e).paused
-            || receiver == e.current_contract_address()
-            || pricing::equity_result(&e).map(|a| a <= 0).unwrap_or(true)
-        {
-            0
-        } else {
-            MAX_AMOUNT / SHARE_MULTIPLIER
-        }
+        max_deposit_of(&e, &mut Prices::new(&e), &receiver)
     }
     pub fn max_mint(e: Env, receiver: Address) -> i128 {
         storage::ready(&e);
-        let max = Self::max_deposit(e.clone(), receiver);
+        let mut prices = Prices::new(&e);
+        let max = max_deposit_of(&e, &mut prices, &receiver);
         if max == 0 {
             0
         } else {
-            Self::preview_deposit(e, max)
+            to_shares(&e, &mut prices, max)
         }
     }
     pub fn liquid_assets(e: Env) -> i128 {
@@ -366,23 +392,16 @@ impl Vault {
     }
     pub fn max_withdraw(e: Env, owner: Address) -> i128 {
         storage::ready(&e);
-        if owner == e.current_contract_address()
-            || pricing::equity_result(&e).map(|a| a <= 0).unwrap_or(true)
-            || pricing::holdings(&e, true)
-                .iter()
-                .any(|h| h.debt > 0 || h.collateral > 0)
-        {
-            return 0;
-        }
-        Self::convert_to_assets(e.clone(), storage::balance(&e, &owner)).min(Self::liquid_assets(e))
+        max_withdraw_of(&e, &mut Prices::new(&e), &owner)
     }
     pub fn max_redeem(e: Env, owner: Address) -> i128 {
         storage::ready(&e);
-        let max = Self::max_withdraw(e.clone(), owner.clone());
+        let mut prices = Prices::new(&e);
+        let max = max_withdraw_of(&e, &mut prices, &owner);
         if max == 0 {
             0
         } else {
-            Self::convert_to_shares(e.clone(), max).min(storage::balance(&e, &owner))
+            to_shares(&e, &mut prices, max).min(storage::balance(&e, &owner))
         }
     }
     pub fn deposit(
@@ -498,7 +517,7 @@ impl Vault {
     pub fn collect_fees(e: Env) -> State {
         storage::enter(&e);
         storage::config(&e).executor.require_auth();
-        let a = pricing::equity(&e);
+        let a = pricing::equity(&e, &mut Prices::new(&e));
         let s = fees::settle(&e, Some(a), false);
         storage::leave(&e);
         s
@@ -529,7 +548,7 @@ impl Vault {
         if holdings.len() != minima.len() {
             panic_with_error!(&e, Error::Invalid);
         }
-        let equity = pricing::equity_result(&e).ok();
+        let equity = pricing::equity_result(&e, &mut Prices::new(&e)).ok();
         let mut s = fees::settle(&e, equity, false);
         if shares > storage::balance(&e, &owner) {
             panic_with_error!(&e, Error::InsufficientBalance);
@@ -612,3 +631,5 @@ mod tests;
 pub mod testutils;
 #[cfg(test)]
 mod upgrade_tests;
+#[cfg(test)]
+mod valuation_tests;

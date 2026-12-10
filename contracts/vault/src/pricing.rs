@@ -4,7 +4,7 @@ use crate::{
     storage,
     types::*,
 };
-use soroban_sdk::{contractclient, panic_with_error, token::TokenClient, Address, Env, Vec};
+use soroban_sdk::{contractclient, panic_with_error, token::TokenClient, Address, Env, Map, Vec};
 
 #[contractclient(name = "OracleClient")]
 pub trait Oracle {
@@ -19,11 +19,21 @@ pub fn asset(e: &Env, address: &Address) -> Asset {
         .find(|a| a.address == *address)
         .unwrap_or_else(|| panic_with_error!(e, Error::Invalid))
 }
+/// The marks read so far in one entry-point call, by asset. It lives in the call's memory; nothing is stored.
+pub struct Prices(Map<Address, i128>);
+impl Prices {
+    pub fn new(e: &Env) -> Self {
+        Prices(Map::new(e))
+    }
+}
 #[inline(never)]
-pub fn price(e: &Env, a: &Asset) -> Result<i128, Error> {
+pub fn price(e: &Env, prices: &mut Prices, a: &Asset) -> Result<i128, Error> {
     let c = storage::config(e);
     if a.address == c.usdc {
         return Ok(PRICE_SCALE);
+    }
+    if let Some(p) = prices.0.get(a.address.clone()) {
+        return Ok(p);
     }
     let mark = match OracleClient::new(e, &c.oracle).try_mark(&a.address) {
         Ok(Ok(m)) => m,
@@ -33,6 +43,7 @@ pub fn price(e: &Env, a: &Asset) -> Result<i128, Error> {
     if mark.price <= 0 || mark.timestamp > now || now - mark.timestamp > c.max_price_age {
         return Err(Error::Pricing);
     }
+    prices.0.set(a.address.clone(), mark.price);
     Ok(mark.price)
 }
 #[inline(never)]
@@ -161,18 +172,18 @@ pub fn holdings(e: &Env, require_rewards_realized: bool) -> Vec<Holding> {
 }
 
 #[inline(never)]
-pub fn equity_result(e: &Env) -> Result<i128, Error> {
-    equity_of(e, &holdings(e, true))
+pub fn equity_result(e: &Env, prices: &mut Prices) -> Result<i128, Error> {
+    equity_of(e, prices, &holdings(e, true))
 }
 
-pub fn equity_of(e: &Env, holdings: &Vec<Holding>) -> Result<i128, Error> {
+pub fn equity_of(e: &Env, prices: &mut Prices, holdings: &Vec<Holding>) -> Result<i128, Error> {
     let mut total = 0;
     for h in holdings.iter() {
         if h.spot == 0 && h.supply == 0 && h.collateral == 0 && h.debt == 0 {
             continue;
         }
         let a = asset(e, &h.asset);
-        let p = price(e, &a)?;
+        let p = price(e, prices, &a)?;
         total = add(
             e,
             total,
@@ -189,12 +200,12 @@ pub fn equity_of(e: &Env, holdings: &Vec<Holding>) -> Result<i128, Error> {
     Ok(total)
 }
 #[inline(never)]
-pub fn equity(e: &Env) -> i128 {
-    equity_result(e).unwrap_or_else(|err| panic_with_error!(e, err))
+pub fn equity(e: &Env, prices: &mut Prices) -> i128 {
+    equity_result(e, prices).unwrap_or_else(|err| panic_with_error!(e, err))
 }
 #[inline(never)]
-pub fn positive_equity(e: &Env) -> i128 {
-    let a = equity(e);
+pub fn positive_equity(e: &Env, prices: &mut Prices) -> i128 {
+    let a = equity(e, prices);
     if a <= 0 {
         panic_with_error!(e, Error::Insolvent);
     }

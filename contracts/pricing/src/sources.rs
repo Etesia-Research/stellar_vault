@@ -19,7 +19,8 @@ pub fn age(now: u64, timestamp: u64, max_age: u64) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn feed(e: &Env, f: &Feed) -> Result<PriceData, Error> {
+/// The feed's `base`, `decimals` and `resolution` against the configuration. Checked at construction and migration.
+pub fn identity(e: &Env, f: &Feed) -> Result<(), Error> {
     let c = ReflectorClient::new(e, &f.contract);
     let base = c
         .try_base()
@@ -36,7 +37,11 @@ pub fn feed(e: &Env, f: &Feed) -> Result<PriceData, Error> {
     if base != f.base || decimals != f.decimals || resolution != f.resolution {
         return Err(Error::Identity);
     }
-    let p = c
+    Ok(())
+}
+
+pub fn feed(e: &Env, f: &Feed) -> Result<PriceData, Error> {
+    let p = ReflectorClient::new(e, &f.contract)
         .try_lastprice(&f.asset)
         .map_err(|_| Error::Invocation)?
         .map_err(|_| Error::Invocation)?

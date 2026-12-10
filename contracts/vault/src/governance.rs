@@ -78,7 +78,7 @@ impl Vault {
         let mut c = storage::config(&e);
         match p.change.clone() {
             Change::Fees(f) => {
-                let a = pricing::positive_equity(&e);
+                let a = pricing::positive_equity(&e, &mut pricing::Prices::new(&e));
                 fees::settle(&e, Some(a), false);
                 fees::validate(&e, &f);
                 c.fees = f;
@@ -95,7 +95,7 @@ impl Vault {
                 }
             }
             Change::Resume => {
-                pricing::positive_equity(&e);
+                pricing::positive_equity(&e, &mut pricing::Prices::new(&e));
                 let mut s = storage::state(&e);
                 s.paused = false;
                 storage::save(&e, &s);

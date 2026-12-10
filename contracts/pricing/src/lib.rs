@@ -73,6 +73,12 @@ fn validate(e: &Env, c: &Config) -> Result<(), Error> {
         } else if s.numerator.base != FeedAsset::Stellar(c.usdc.clone()) {
             return Err(Error::Config);
         }
+        for f in [Some(s.numerator.clone()), s.denominator.first()]
+            .into_iter()
+            .flatten()
+        {
+            sources::identity(e, &f)?;
+        }
     }
     Ok(())
 }

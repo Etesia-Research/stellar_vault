@@ -348,6 +348,34 @@ pub fn refused(e: &Env, r: Result<(), soroban_sdk::Error>, who: &Address) {
             && matches!(&body.data, ScVal::Vec(Some(v)) if v.get(1) == Some(&who))
     }));
 }
+/// The functions of `contract` that the last top-level call invoked, in order, each with its argument (its arguments
+/// as one `ScVal::Vec` when there are several): read from the host's diagnostic `fn_call` events.
+pub fn invoked(
+    e: &Env,
+    contract: &Address,
+) -> std::vec::Vec<(std::string::String, soroban_sdk::xdr::ScVal)> {
+    use soroban_sdk::{
+        xdr::{ContractEventBody, ScAddress, ScVal},
+        TryFromVal,
+    };
+    let ScVal::Address(ScAddress::Contract(id)) =
+        ScVal::try_from_val(e, &contract.to_val()).unwrap()
+    else {
+        panic!("not a contract address");
+    };
+    let mut out = std::vec::Vec::new();
+    for h in e.host().get_diagnostic_events().unwrap().0.iter() {
+        let ContractEventBody::V0(body) = &h.event.body;
+        if let (Some(ScVal::Symbol(kind)), Some(ScVal::Bytes(called)), Some(ScVal::Symbol(name))) =
+            (body.topics.first(), body.topics.get(1), body.topics.get(2))
+        {
+            if kind.0.as_slice() == b"fn_call" && called.as_slice() == id.0 .0.as_slice() {
+                out.push((name.0.to_utf8_string_lossy(), body.data.clone()));
+            }
+        }
+    }
+    out
+}
 
 pub struct Fixture {
     pub e: Env,
