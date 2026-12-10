@@ -1060,56 +1060,10 @@ fn the_only_executable_change_is_the_wasm_update_inside_upgrade() {
     assert_eq!(found("executable_refs"), std::vec![]);
 }
 
-/// Asserts that the last top-level call trapped in `name`'s own code, with no error of a called contract: the call
-/// reverts with `(Context, InvalidAction)` and the host's diagnostic events record `(WasmVm, InvalidAction)` "VM call
-/// trapped: UnreachableCodeReached" in `name`, the trap of a failed `unwrap` in the release build.
-fn trapped(f: &Fixture, r: Result<(), soroban_sdk::Error>, name: &str) {
-    use soroban_sdk::xdr::{ScError, ScErrorCode, ScErrorType, ScString, ScSymbol, ScVec, StringM};
-    assert_eq!(
-        r,
-        Err(soroban_sdk::Error::from_type_and_code(
-            ScErrorType::Context,
-            ScErrorCode::InvalidAction
-        ))
-    );
-    let cause = ScVal::Vec(Some(ScVec(
-        std::vec![
-            ScVal::String(ScString(
-                StringM::try_from("VM call trapped: UnreachableCodeReached").unwrap()
-            )),
-            ScVal::Symbol(ScSymbol(StringM::try_from(name).unwrap())),
-        ]
-        .try_into()
-        .unwrap(),
-    )));
-    assert!(f
-        .e
-        .host()
-        .get_diagnostic_events()
-        .unwrap()
-        .0
-        .iter()
-        .any(|h| {
-            let ContractEventBody::V0(body) = &h.event.body;
-            body.topics.get(1) == Some(&ScVal::Error(ScError::WasmVm(ScErrorCode::InvalidAction)))
-                && body.data == cause
-        }));
-}
-
-/// The read of stage 2 (brief-07 `read-stage-2-vault.md`, "The meeting with piece 08", row 5) suspected this from the
-/// code alone; observed here, on the schema 1 build's storage and this release's WASM.
-///
-/// OBSERVED, NOT DECIDED: a converting `migrate` whose `Config` changes `assets`, `pool` or `pool_assets` traps, and
-/// the vault stays at schema 1 with its storage unchanged. In `upgrade.rs` `rewrite`, a change of any of the three
-/// lists runs `pricing::holdings` (upgrade.rs:31-33), which decodes the stored `Config` (`storage::config`,
-/// pricing.rs:67) while the stored value still has schema 1's twenty fields: `migrate` writes the new `Config` only
-/// after that (upgrade.rs:43). On the native code the same storage gives the panic "called `Result::unwrap()` on an
-/// `Err` value: ConversionError" in `migrate`. The same migration with the three lists unchanged passes, and
-/// `configure` then makes each change. Whether the migration should accept the change, or the rule should be that it
-/// keeps the three lists and `configure` changes them afterwards, is for the lead and the user to decide; this test
-/// asserts what the code does today.
+/// The converting `migrate` writes schema 1's `Config`, converted, before `rewrite` runs, so the holdings that
+/// `rewrite` reads for a change of `assets`, `pool` or `pool_assets` decode it, under schema 1's lists.
 #[test]
-fn a_converting_migration_from_schema_1_that_changes_assets_pool_or_pool_assets_traps_and_changes_nothing(
+fn a_converting_migration_from_schema_1_may_change_assets_pool_or_pool_assets_where_no_holding_stands_in_the_way(
 ) {
     for case in ["assets", "pool", "pool_assets"] {
         // `pool` is set where the schema 1 vault has none; `pool_assets` is reduced where it has a pool.
@@ -1117,6 +1071,11 @@ fn a_converting_migration_from_schema_1_that_changes_assets_pool_or_pool_assets_
         let f = Fixture::from_wasm(VAULT_WASM_1, pooled, pooled);
         let (e, c) = (&f.e, f.client());
         let [_, two, _, _] = hashes(&f);
+        // A target v1, which the migration removes.
+        let args: Vec<Val> = (target_v1(&f),).into_val(e);
+        f.auth(&f.executor, "publish_target", args.clone());
+        let _: BytesN<32> = e.invoke_contract(&f.vault, &Symbol::new(e, "publish_target"), args);
+        let version = c.state().version;
         let kept = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
         let mut changed = kept.clone();
         match case {
@@ -1134,6 +1093,7 @@ fn a_converting_migration_from_schema_1_that_changes_assets_pool_or_pool_assets_
                 changed.pool = Some(f.pool.clone());
             }
             _ => {
+                // The vault has no pool position.
                 assert_eq!(
                     kept.pool_assets,
                     vec![e, f.usdc.clone(), f.xlm.clone(), f.risk.clone()]
@@ -1143,25 +1103,73 @@ fn a_converting_migration_from_schema_1_that_changes_assets_pool_or_pool_assets_
         }
         assert_ne!(changed, kept);
         assert_eq!(upgrade(&f, &two), Ok(()));
-        let (instance_before, persistent_before) = (instance(&f), persistent(&f));
+        assert!(instance(&f).contains_key(Key::Target.into_val(e)));
 
-        let r = migrate(&f, &changed);
-        trapped(&f, r, "migrate");
-        assert_eq!(c.schema_version(), 1, "{case}");
-        assert_eq!(instance(&f), instance_before, "{case}");
-        assert_eq!(persistent(&f), persistent_before, "{case}");
-        vault_events(&f, &[]);
-
-        // The change itself is one the writer accepts: the migration with the lists unchanged, then `configure`.
-        assert_eq!(migrate(&f, &kept), Ok(()), "{case}");
-        assert_eq!(c.schema_version(), 2);
-        f.auth(&f.admin, "configure", (changed.clone(),).into_val(e));
+        assert_eq!(migrate(&f, &changed), Ok(()), "{case}");
         assert_eq!(
-            call(&f, "configure", (changed.clone(),).into_val(e)),
-            Ok(()),
-            "{case}"
+            e.auths(),
+            f.authorized(&f.admin, "migrate", (changed.clone(),).into_val(e))
         );
+        vault_events(&f, &migrate_events(&f, 1, 2, version + 1, &changed));
+        assert_eq!(c.schema_version(), 2, "{case}");
         assert_eq!(c.config(), changed, "{case}");
+        assert_eq!(c.try_target(), Err(Ok(Error::Target.into())), "{case}");
+    }
+}
+
+/// Where a holding stands in the way, the converting migration refuses the change with `Invalid` and changes nothing:
+/// an asset removed while the vault holds it as spot; `pool_assets` reduced by an asset the vault has a pool position
+/// in; the pool changed, to another address or to none, while a position is open.
+#[test]
+fn a_converting_migration_from_schema_1_refuses_a_change_of_assets_pool_or_pool_assets_that_a_holding_stands_in_the_way_of(
+) {
+    // RISK held as spot, on a vault with no pool.
+    let spot = Fixture::from_wasm(VAULT_WASM_1, false, false);
+    spot.donate(&spot.risk, 100 * U);
+    assert_eq!(held(&spot, &spot.risk), (100 * U, 0, 0, 0));
+    let mut removed = converted(
+        &spot,
+        &vec![&spot.e, aqua_pool(&spot.e, &spot.usdc, &spot.xlm)],
+        25_000,
+    );
+    let i = removed
+        .assets
+        .iter()
+        .position(|a| a.address == spot.risk)
+        .unwrap();
+    removed.assets.remove(i as u32);
+    // RISK posted as collateral on the pool.
+    let short = previous_short();
+    let e = &short.e;
+    let kept = converted(
+        &short,
+        &vec![e, aqua_pool(e, &short.usdc, &short.xlm)],
+        25_000,
+    );
+    let mut reduced = kept.clone();
+    reduced.pool_assets = vec![e, short.usdc.clone(), short.xlm.clone()];
+    let mut other = kept.clone();
+    other.pool = Some(Address::generate(e));
+    let mut none = kept.clone();
+    none.pool = None;
+    none.pool_assets = vec![e];
+
+    for f in [&spot, &short] {
+        let [_, two, _, _] = hashes(f);
+        assert_eq!(upgrade(f, &two), Ok(()));
+    }
+    for (f, config) in [
+        (&spot, removed),
+        (&short, reduced),
+        (&short, other),
+        (&short, none),
+    ] {
+        let (instance_before, persistent_before) = (instance(f), persistent(f));
+        assert_eq!(migrate(f, &config), Err(Error::Invalid.into()));
+        assert_eq!(f.client().schema_version(), 1);
+        assert_eq!(instance(f), instance_before);
+        assert_eq!(persistent(f), persistent_before);
+        vault_events(f, &[]);
     }
 }
 

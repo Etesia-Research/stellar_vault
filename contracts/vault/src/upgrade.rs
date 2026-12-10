@@ -111,7 +111,10 @@ impl Vault {
                     config.max_health_bps.into(),
                 );
                 e.storage().instance().remove(&Key::Target);
-                Config::from_val(&e, old.as_val())
+                let old = Config::from_val(&e, old.as_val());
+                // `rewrite` reads the holdings, which decode the stored `Config`.
+                e.storage().instance().set(&Key::Config, &old);
+                old
             } else {
                 storage::config(&e)
             };
