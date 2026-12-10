@@ -1,0 +1,330 @@
+Security Finding in contracts/vault/src/fees.rs
+Finding ID: 37c0de75-8e35-4e17-92de-13b1809cc56d
+Severity: HIGH
+Matched Rule: 
+Title: Vault actions can lock after one year
+Description: `management()` reverts with `Error::CatchUp` when more than one year has elapsed since `s.last_fee` unless `checkpoint == true`. Both `preview()` and `settle()` call `management(..., checkpoint=false)` in the common path, so if the vault goes >1 year without a successful privileged checkpoint-style settlement, any flow that relies on `preview()`/`settle()` (e.g., share conversions and most user-facing actions that settle fees) will deterministically revert until an authorized actor performs one or more catch-up calls.
+
+Exploitation / impact path: no special attacker capabilities are required—if the configured executor is unavailable, unresponsive, or malicious, users may be unable to interact (including withdrawing) after a sufficiently long period of inactivity, effectively creating a time-triggered fund availability lock.
+Recommendation: Avoid hard-reverting for elapsed > YEAR in non-privileged/user flows. Options include: (a) allow permissionless catch-up (with bounded work) and/or (b) allow `management()` to process multiple years in a bounded loop per call, and/or (c) degrade gracefully by charging for `min(elapsed, YEAR)` without reverting, while emitting an event indicating partial catch-up is needed.
+Impacted Code (L18-L97):
+```
+/// At most one year per checkpoint. Priced calls require a fully caught-up state.
+pub fn management(e: &Env, s: &mut State, f: &Fees, checkpoint: bool) -> i128 {
+    let elapsed = e.ledger().timestamp().checked_sub(s.last_fee)
+        .unwrap_or_else(|| panic_with_error!(e, Error::Invalid));
+    if elapsed > YEAR && !checkpoint {
+        panic_with_error!(e, Error::CatchUp);
+    }
+    let dt = elapsed.min(YEAR);
+    ...
+}
+
+pub fn preview(e: &Env, equity: i128) -> State {
+    ...
+    management(e, &mut s, &f, false);
+    ...
+}
+
+pub fn settle(e: &Env, equity: Option<i128>, checkpoint: bool) -> State {
+    ...
+    let m = management(e, &mut s, &f, checkpoint);
+    ...
+}
+```
+Context Used:
+- contracts/vault/src/governance.rs #L1-L200
+- Searched repo for 'fees::settle'
+- contracts/vault/src/execution.rs #L640-L830
+- contracts/vault/src/math.rs #L1-L220
+- contracts/vault/src/types.rs #L1-L120
+- Searched repo for 'MAX_MANAGEMENT_BPS'
+- contracts/vault/src/lib.rs #L1-L220
+- contracts/vault/src/lib.rs #L220-L740
+
+Security Finding in contracts/adapter/src/lib.rs
+Finding ID: 382ea077-2432-4ca5-a541-6956abc2f7b2
+Severity: HIGH
+Matched Rule: 
+Title: Withdrawal failures permanently lock adapter guard
+Description: `enter()` sets a persistent `Key::Guard = true` mutex and `withdraw()` only clears it via `leave()` on the success path. Several error paths in `withdraw()` return `Err(...)` after `enter()` without calling `leave()`, leaving `Guard` stuck as `true`. Once stuck, all future `deposit/withdraw` calls will fail at `enter()` with `NotAuthorized`, effectively bricking the adapter until state is otherwise reset (no recovery method exists in this contract).
+
+Exploitation / trigger paths:
+- Parent (authorized caller) accidentally calls `withdraw` with `to == current_contract_address()` or `to == vault`, hitting the early `NotAuthorized` return after `enter()`.
+- Parent calls `withdraw` when the vault returns a contract error (mapped to `InsufficientBalance`), causing an early return after `enter()`.
+- Any situation where the post-withdraw balance delta check fails returns `ExternalError` after `enter()`.
+
+While the parent must authorize the call, an external party can still induce this in practice by manipulating vault state so withdrawals revert/return contract errors, causing the parent’s attempted withdrawal to brick the adapter.
+Recommendation: Ensure `Key::Guard` is always cleared on every exit path after `enter()`.
+- Call `leave(&e)` immediately before every `return Err(...)` in `withdraw()` (and any other function that calls `enter()`).
+- Prefer an RAII-style guard that clears `Key::Guard` in `Drop` so it is reset regardless of how the function exits.
+- Alternatively, avoid persisting a mutex in instance storage unless strictly necessary for your call graph.
+Impacted Code (L102-L203):
+```
+fn enter(e: &Env, from: &Address) -> Result<Binding, StrategyError> {
+    let b = binding(e);
+    if from != parent(&b)? || e.storage().instance().get(&Key::Guard).unwrap_or(false) {
+        return Err(StrategyError::NotAuthorized);
+    }
+    from.require_auth();
+    e.storage().instance().set(&Key::Guard, &true);
+    e.storage().instance().extend_ttl(172_800, 518_400);
+    Ok(b)
+}
+
+fn withdraw(e: Env, amount: i128, from: Address, to: Address) -> Result<i128, StrategyError> {
+    let b = enter(&e, &from)?;
+    if to == e.current_contract_address() || to == b.vault {
+        return Err(StrategyError::NotAuthorized);
+    }
+    ...
+    match vault.try_withdraw(&amount, &to, &this, &this) {
+        Ok(Ok(_)) => {}
+        Err(Ok(err)) if err.is_type(soroban_sdk::xdr::ScErrorType::Contract) => {
+            return Err(StrategyError::InsufficientBalance)
+        }
+        _ => panic!(),
+    }
+    if TokenClient::new(&e, &b.asset).balance(&to) - before != amount {
+        return Err(StrategyError::ExternalError);
+    }
+    ...
+    leave(&e);
+    Ok(result)
+}
+```
+Context Used:
+- docs/audits/README.md #L1-L120
+- Searched repo for '__constructor'
+
+Security Finding in contracts/vault/src/lib.rs
+Finding ID: 246f967f-0a80-49e4-975e-ab93ad8527e1
+Severity: HIGH
+Matched Rule: 
+Title: Withdrawal can panic on window_equity underflow
+Description: In `exit`, the contract updates `s.window_equity` using a direct subtraction: `(s.window_equity - assets).max(0)`. With `overflow-checks = true` in the workspace release profile, if `assets > s.window_equity` this subtraction traps before `.max(0)` is applied, reverting the entire withdrawal/redeem.
+
+`window_equity` is not the current equity; it is a window baseline reset in `execution::limits` and only adjusted by deposits/withdrawals. If the vault’s actual equity grows due to price appreciation/yield (without deposits), a legitimate withdrawal amount (bounded by current equity) can exceed `window_equity`, causing a deterministic panic and effectively DoS’ing withdrawals until the window baseline catches up (or forever if it never does). An attacker may also be able to induce this state by manipulating marks upward (depending on oracle trust assumptions), making withdrawal calls fail.
+Recommendation: Avoid unchecked subtraction here. Use saturating/checked logic, e.g. `s.window_equity = s.window_equity.checked_sub(assets).unwrap_or(0);` (or an explicit `if assets >= s.window_equity { 0 } else { s.window_equity - assets }`) before saving state.
+Impacted Code (L203-L206):
+```
+let mut s = storage::state(e);
+s.performance_dust = mul_div(e, s.performance_dust, s.supply - shares, s.supply, false);
+s.window_equity = (s.window_equity - assets).max(0);
+storage::save(e, &s);
+```
+Context Used:
+- contracts/vault/Cargo.toml #L1-L200
+- developers.stellar.org/docs/build/smart-contracts/example-contracts/tokens
+- contracts/vault/src/storage.rs #L1-L260
+- developers.stellar.org/docs/build/guides/conventions/upgrading-contracts
+- developers.stellar.org/docs/learn/migrate/evm/smart-contract-deployment
+- contracts/vault/src/fees.rs #L1-L260
+- Cargo.toml #L1-L200
+- contracts/vault/src/pricing.rs #L1-L260
+- github.com/orgs/stellar/discussions/1670
+- contracts/vault/src/math.rs #L1-L260
+- developers.stellar.org/docs/build/apps/guestbook/smart-contract
+- Listed files in 'contracts/vault/src'
+- skills.stellar.org/skills/soroban/SKILL.md
+- contracts/vault/src/token.rs #L1-L260
+- Searched repo for 'window_equity'
+- github.com/stellar/stellar-protocol/blob/master/core/cap-0058.md
+- contracts/vault/src/execution.rs #L400-L520
+- developers.stellar.org/docs/learn/fundamentals/contract-development/contract-interactions/stellar-transaction
+- github.com/stellar/stellar-protocol/blob/4502e34cc76b9f0e49112d3e08689cdc85b36858/core/cap-0058.md
+- developers.stellar.org/docs/learn/fundamentals/contract-development/contract-interactions/cross-contract
+
+Security Finding in contracts/vault/src/token.rs
+Finding ID: d5a1bf77-568b-4fae-8d50-4ac29ffde730
+Severity: MEDIUM
+Matched Rule: 
+Title: Unchecked supply subtraction can underflow wraparound
+Description: `token::burn` decreases `State.supply` using a raw `s.supply -= amount` without checked/validated underflow protection. In Soroban Wasm builds, arithmetic overflow/underflow in release typically wraps rather than traps, which can turn `s.supply` into a huge i128 if `amount > s.supply`. While normal invariants likely prevent this (supply tracks total shares), any prior supply/balance desynchronization (e.g., from a future bug or an unexpected call path that credits balances without updating supply) would make this exploitable: a user who can burn shares (they control) could underflow total supply, breaking all share/asset conversions and potentially enabling value extraction in later mint/redeem flows that depend on `s.supply`.
+Recommendation: Use a checked subtraction helper (e.g., a `sub(e, s.supply, amount)` that traps on underflow) or explicitly validate `amount <= s.supply` before subtracting. Consider centralizing supply/balance updates to maintain invariants and avoid raw arithmetic on `i128`.
+Impacted Code (L51-L59):
+```
+pub fn burn(e: &Env, from: &Address, amount: i128) {
+    debit(e, from, amount);
+    let mut s = storage::state(e);
+    s.supply -= amount;
+    storage::save(e, &s);
+    ...
+}
+```
+Context Used:
+- Listed files in 'contracts/vault/src'
+- contracts/vault/src/lib.rs #L350-L520
+- contracts/vault/src/token.rs #L1-L200
+- Searched repo for 'pub fn transfer'
+- contracts/vault/src/fees.rs #L1-L180
+- Searched repo for 'token::credit'
+- Searched repo for 'token::burn('
+- contracts/vault/src/lib.rs #L640-L710
+- Searched repo for 'require_auth'
+- contracts/vault/src/lib.rs #L120-L220
+- contracts/vault/src/lib.rs #L260-L360
+
+Security Finding in contracts/vault/src/governance.rs
+Finding ID: 8d5c5e14-9ec6-4e44-a38b-1bceb138ab19
+Severity: MEDIUM
+Matched Rule: 
+Title: Pending change can permanently freeze governance
+Description: `announce` refuses to create a new change while `Key::Pending` exists, but `cancel` is restricted to `guardian` only. This means a pending change can block *all future governance actions* (fees updates, role changes, resume) if it cannot be successfully applied.
+
+Concrete freeze path: a compromised/malicious `admin` can call `announce(Change::Role(_, some_random_address))`. When `apply_change` is attempted later, it additionally requires `some_random_address.require_auth()`, which will be impossible to obtain, so `apply_change` can never succeed. Since `admin` cannot cancel, the contract remains stuck with a pending change indefinitely unless `guardian` cancels. If the guardian key is lost/unavailable or malicious, governance becomes permanently stuck.
+Recommendation: Add an admin-controlled cancel path (or allow both admin and guardian to cancel), and/or enforce automatic expiry of `Pending` after some max delay. If role-change consent is desired, consider requiring the new role address authorization at `announce` time (or using Soroban authorization pre-approval) so the system cannot be wedged by an unapplicable pending change.
+Impacted Code (L21-L116):
+```
+pub fn announce(e: Env, change: Change) -> BytesN<32> {
+    storage::enter(&e);
+    storage::config(&e).admin.require_auth();
+    if e.storage().instance().has(&Key::Pending) {
+        panic_with_error!(&e, Error::Timelock);
+    }
+    ...
+    e.storage().instance().set(&Key::Pending, &p);
+    ...
+}
+
+pub fn cancel(e: Env, hash: BytesN<32>) {
+    storage::enter(&e);
+    storage::config(&e).guardian.require_auth();
+    ...
+    e.storage().instance().remove(&Key::Pending);
+    ...
+}
+
+pub fn apply_change(e: Env, hash: BytesN<32>) {
+    storage::enter(&e);
+    storage::config(&e).admin.require_auth();
+    let p = storage::pending(&e);
+    ...
+    match p.change.clone() {
+        ...
+        Change::Role(role, address) => {
+            address.require_auth();
+            ...
+        }
+        ...
+    }
+    ...
+    e.storage().instance().remove(&Key::Pending);
+}
+```
+Context Used:
+- contracts/vault/src/types.rs #L250-L320
+- contracts/vault/src/storage.rs #L1-L260
+- contracts/vault/src/types.rs #L1-L260
+- Listed files in 'contracts/vault/src'
+- contracts/vault/src/upgrade.rs #L1-L260
+- Searched repo for 'enum Change'
+- contracts/vault/src/lib.rs #L1-L220
+
+Security Finding in contracts/vault/src/pricing.rs
+Finding ID: 5e398bda-0bc6-4e16-a371-2a565987840c
+Severity: MEDIUM
+Matched Rule: 
+Title: In-kind redemption can be DoS’d via pool positions
+Description: `redeem_in_kind` requires `pricing::transferable()` to succeed, which panics if the vault has *any* Blend pool position (`supply`, `collateral`, or `debt` nonzero). Since pool positions are attributed by address (`pool.get_positions(vault)`), a third party may be able to create a nonzero position for the vault (e.g., by supplying a dust amount "to" the vault address in the Blend pool, if the pool allows crediting positions to arbitrary recipients). This permanently blocks `redeem_in_kind` until the vault’s executor/admin unwinds the position, and the attacker can repeat the griefing.
+Recommendation: Do not make `redeem_in_kind` strictly depend on the absence of any external pool positions. Options: (a) redeem pro-rata across both spot and pool positions (unwind internally as part of redeem), (b) allow redeem only when `config.pool` is `None`, (c) maintain a dedicated “custody” address for pool interactions that cannot be targeted by third parties, and/or (d) if Blend supports it, enforce/verify that positions cannot be opened for the vault without vault authorization.
+Impacted Code (L64-L172):
+```
+pub fn holdings(e: &Env) -> Vec<Holding> {
+    ...
+    if let Some(pool_address) = c.pool {
+        let pool = PoolClient::new(e, &pool_address);
+        let positions = pool.get_positions(&e.current_contract_address());
+        ...
+        for address in c.pool_assets.iter() {
+            ...
+            let b = positions.supply.get(i).unwrap_or(0);
+            let collateral = positions.collateral.get(i).unwrap_or(0);
+            let d = positions.liabilities.get(i).unwrap_or(0);
+            ...
+            h.supply = ...;
+            h.collateral = ...;
+            h.debt = ...;
+        }
+        ...
+    }
+    result
+}
+
+pub fn transferable(e: &Env) -> Vec<Holding> {
+    let h = holdings(e);
+    if h.iter().any(|h| h.supply != 0 || h.collateral != 0 || h.debt != 0) {
+        panic_with_error!(e, Error::ExternalClaim);
+    }
+    h
+}
+```
+Context Used:
+- Searched repo for 'decimals'
+- contracts/vault/src/blend.rs #L1-L220
+- Searched repo for 'transferable('
+- contracts/vault/src/lib.rs #L620-L730
+- Searched repo for 'PoolClient::new'
+- contracts/vault/src/types.rs #L1-L220
+- contracts/vault/src/execution.rs #L360-L460
+- Searched repo for 'assets:'
+- contracts/vault/src/lib.rs #L1-L120
+- Searched repo for 'struct Asset'
+- contracts/vault/src/math.rs #L1-L220
+- Searched repo for 'max_price_age'
+
+Security Finding in contracts/adapter/src/lib.rs
+Finding ID: 7fec3b64-c1ca-43bf-a768-30c5ce736dde
+Severity: LOW
+Matched Rule: 
+Title: Balance access control bypass via unauthenticated parameter
+Description: `balance(e, from)` attempts to restrict access by checking `from == parent`, but it never calls `from.require_auth()`. Any caller can pass the stored parent address as the `from` parameter and successfully read the adapter’s balance.
+
+If this balance is intended to be parent-only (as the check suggests), this is an authorization-by-parameter bypass. (Impact is limited to information disclosure since it does not move funds.)
+Recommendation: If `balance` is meant to be restricted, add `from.require_auth()` after verifying `from` equals `parent`. If it is intended to be public, remove the misleading parent check/parameter to avoid giving a false sense of authorization.
+Impacted Code (L142-L148):
+```
+fn balance(e: Env, from: Address) -> Result<i128, StrategyError> {
+    let b = binding(&e);
+    if from != *parent(&b)? {
+        return Err(StrategyError::NotAuthorized);
+    }
+    Ok(balance(&e, &b))
+}
+```
+Context Used:
+- docs/audits/README.md #L1-L120
+- Searched repo for '__constructor'
+
+Security Finding in contracts/vault/src/math.rs
+Finding ID: eac4e88b-b7e9-40f6-b9c7-c7f417010992
+Severity: INFO
+Matched Rule: 
+Title: Unchecked casts in fraction allow wraparound math
+Description: `fraction` converts `i128` inputs to `u128` using `as` without validating sign/range, and converts the final `u128` back to `i128` with `as`. If any caller ever passes a negative `a`, `b`, `d`, or `scale`, the `as u128` cast will reinterpret it as a huge unsigned value, producing a nonsensical remainder and scaled fraction. Additionally, if the computed `u128` exceeds `i128::MAX`, `as i128` will wrap modulo 2^128 (rather than trapping), potentially returning a negative or otherwise incorrect value and corrupting downstream accounting (e.g., fee “dust” accumulation). `d == 0` will also trap inside `rem_euclid`/`div` without a controlled error.
+
+In the current codebase this is only used by `fees::management` with nonnegative, bounded inputs, so exploitability depends on future reuse or a state/invariant break elsewhere; however, the implementation is unsafe by construction and can silently produce wrong signed results if misused.
+Recommendation: Harden `fraction` like `mul_div`: reject `a < 0 || b < 0 || d <= 0 || scale < 0` (and optionally cap to `MAX_AMOUNT`), use fallible conversions (`u128::try_from(...)` and `i128::try_from(...)`) with `panic_with_error!(..., Error::Invalid/Overflow)`, and avoid bare `.unwrap()` to ensure deterministic error codes.
+Impacted Code (L45-L55):
+```
+pub fn fraction(e: &Env, a: i128, b: i128, d: i128, scale: i128) -> i128 {
+    let rem = U256::from_u128(e, a as u128)
+        .mul(&U256::from_u128(e, b as u128))
+        .rem_euclid(&U256::from_u128(e, d as u128));
+    rem.mul(&U256::from_u128(e, scale as u128))
+        .div(&U256::from_u128(e, d as u128))
+        .to_u128()
+        .unwrap() as i128
+}
+```
+Context Used:
+- Searched repo for 'mod math'
+- Cargo.toml #L1-L120
+- contracts/vault/src/types.rs #L1-L120
+- Searched repo for 's\.supply\s*='
+- Listed files in 'contracts/vault/src'
+- Searched repo for 'fraction('
+- contracts/vault/src/fees.rs #L1-L140
+- Searched repo for 'mul_div('
+- contracts/vault/src/token.rs #L1-L220
+- contracts/vault/src/lib.rs #L120-L220
