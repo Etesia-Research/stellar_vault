@@ -4,7 +4,7 @@ use crate::{
     blend::{self, PoolClient, Request},
     fees,
     math::{add, mul_div, positive},
-    pricing,
+    pricing::{self, Prices},
     storage::{self, Key},
     types::*,
     Vault, VaultArgs, VaultClient,
@@ -50,16 +50,16 @@ fn holdings_hash(e: &Env) -> BytesN<32> {
 }
 
 #[inline(never)]
-fn mark_value(e: &Env, address: &Address, amount: i128, ceil: bool) -> i128 {
+fn mark_value(e: &Env, prices: &mut Prices, address: &Address, amount: i128, ceil: bool) -> i128 {
     if amount == 0 {
         return 0;
     }
     let a = pricing::asset(e, address);
-    let p = pricing::price(e, &a).unwrap_or_else(|err| panic_with_error!(e, err));
+    let p = pricing::price(e, prices, &a).unwrap_or_else(|err| panic_with_error!(e, err));
     pricing::value(e, amount, &a, p, ceil)
 }
 #[inline(never)]
-fn validate_target(e: &Env, t: &Target) {
+fn validate_target(e: &Env, prices: &mut Prices, t: &Target) {
     let c = storage::config(e);
     if t.vault != e.current_contract_address()
         || t.network != e.ledger().network_id()
@@ -71,7 +71,7 @@ fn validate_target(e: &Env, t: &Target) {
         || t.equity <= 0
         || mul_div(
             e,
-            (t.equity - pricing::positive_equity(e)).abs(),
+            (t.equity - pricing::positive_equity(e, prices)).abs(),
             BPS,
             t.equity,
             true,
@@ -152,11 +152,18 @@ fn yield_limit(e: &Env, t: &Target, equity: i128) -> i128 {
     )
 }
 #[inline(never)]
-fn distance(e: &Env, t: &Target, equity: i128, holdings: &Vec<Holding>) -> i128 {
+fn distance(
+    e: &Env,
+    prices: &mut Prices,
+    t: &Target,
+    equity: i128,
+    holdings: &Vec<Holding>,
+) -> i128 {
     let mut sum = 0;
     for (i, h) in holdings.iter().enumerate() {
         let amount = add(e, add(e, h.spot, h.supply), h.collateral);
-        let net = mark_value(e, &h.asset, amount, false) - mark_value(e, &h.asset, h.debt, true);
+        let net = mark_value(e, prices, &h.asset, amount, false)
+            - mark_value(e, prices, &h.asset, h.debt, true);
         let desired = mul_div(
             e,
             equity,
@@ -173,7 +180,7 @@ fn distance(e: &Env, t: &Target, equity: i128, holdings: &Vec<Holding>) -> i128 
 }
 
 #[inline(never)]
-fn swap(e: &Env, s: &Swap) -> i128 {
+fn swap(e: &Env, prices: &mut Prices, s: &Swap) -> i128 {
     let c = storage::config(e);
     positive(e, s.amount);
     positive(e, s.minimum);
@@ -214,8 +221,8 @@ fn swap(e: &Env, s: &Swap) -> i128 {
             }
         }
     }
-    let value = mark_value(e, &s.token_in, s.amount, true);
-    if mark_value(e, &s.token_out, s.minimum, false)
+    let value = mark_value(e, prices, &s.token_in, s.amount, true);
+    if mark_value(e, prices, &s.token_out, s.minimum, false)
         < mul_div(e, value, BPS - i128::from(c.max_slippage_bps), BPS, true)
     {
         panic_with_error!(e, Error::Slippage);
@@ -390,7 +397,13 @@ fn limits(e: &Env, before: i128, after: i128, turnover: i128) {
     storage::save(e, &s);
 }
 #[inline(never)]
-fn run(e: &Env, actions: &Vec<Action>, recovery: bool, before: i128) -> (i128, Map<Address, i128>) {
+fn run(
+    e: &Env,
+    prices: &mut Prices,
+    actions: &Vec<Action>,
+    recovery: bool,
+    before: i128,
+) -> (i128, Map<Address, i128>) {
     let c = storage::config(e);
     if actions.is_empty() || actions.len() > 8 {
         panic_with_error!(e, Error::Limit);
@@ -412,7 +425,7 @@ fn run(e: &Env, actions: &Vec<Action>, recovery: bool, before: i128) -> (i128, M
                 } else {
                     None
                 };
-                let value = swap(e, &s);
+                let value = swap(e, prices, &s);
                 if let Some((spot, shortfall)) = repayment {
                     let received = pricing::spot(e, &s.token_out) - spot;
                     if received > shortfall {
@@ -436,7 +449,7 @@ fn run(e: &Env, actions: &Vec<Action>, recovery: bool, before: i128) -> (i128, M
                 if recovery && (kind == 0 || kind == 2 || kind == 4) {
                     panic_with_error!(e, Error::Paused);
                 }
-                let value = mark_value(e, &asset, amount, true);
+                let value = mark_value(e, prices, &asset, amount, true);
                 pool_action(e, kind, &asset, amount);
                 value
             }
@@ -451,6 +464,7 @@ fn run(e: &Env, actions: &Vec<Action>, recovery: bool, before: i128) -> (i128, M
 #[inline(never)]
 fn check_positions(
     e: &Env,
+    prices: &mut Prices,
     equity: i128,
     t: &Target,
     holdings: &Vec<Holding>,
@@ -463,11 +477,12 @@ fn check_positions(
         let a = pricing::asset(e, &h.asset);
         let gross = mark_value(
             e,
+            prices,
             &h.asset,
             add(e, add(e, h.spot, h.supply), h.collateral),
             false,
         );
-        debt = add(e, debt, mark_value(e, &h.asset, h.debt, true));
+        debt = add(e, debt, mark_value(e, prices, &h.asset, h.debt, true));
         if !c.borrowing
             && matches!(a.kind, AssetKind::Risk | AssetKind::Xlm)
             && gross > mul_div(e, equity, 4_000, BPS, false)
@@ -503,6 +518,7 @@ fn check_positions(
 #[inline(never)]
 fn check_recovery(
     e: &Env,
+    prices: &mut Prices,
     before: i128,
     after: i128,
     old: &Vec<Holding>,
@@ -516,9 +532,9 @@ fn check_recovery(
         old_debt = add(
             e,
             old_debt,
-            mark_value(e, &previous.asset, previous.debt, true),
+            mark_value(e, prices, &previous.asset, previous.debt, true),
         );
-        new_debt = add(e, new_debt, mark_value(e, &h.asset, h.debt, true));
+        new_debt = add(e, new_debt, mark_value(e, prices, &h.asset, h.debt, true));
     }
     let (collateral, debt) = blend::health(e);
     let outside_limits = new_debt > mul_div(e, after, i128::from(c.max_debt_bps), BPS, false)
@@ -553,7 +569,7 @@ impl Vault {
         if storage::state(&e).paused {
             panic_with_error!(&e, Error::Paused);
         }
-        validate_target(&e, &target);
+        validate_target(&e, &mut Prices::new(&e), &target);
         let old: Option<Target> = e.storage().instance().get(&Key::Target);
         if old.map(|t| t.epoch >= target.epoch).unwrap_or(false) {
             panic_with_error!(&e, Error::Replay);
@@ -570,8 +586,10 @@ impl Vault {
         storage::enter(&e);
         let c = storage::config(&e);
         c.executor.require_auth();
+        let mut prices = Prices::new(&e);
         let old = pricing::holdings(&e, true);
-        let before = pricing::equity_of(&e, &old).unwrap_or_else(|err| panic_with_error!(&e, err));
+        let before = pricing::equity_of(&e, &mut prices, &old)
+            .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, before);
         let s = fees::settle(&e, Some(before), false);
         let target = storage::target(&e);
@@ -600,19 +618,26 @@ impl Vault {
         if e.ledger().sequence() < s.last_execution + c.cooldown {
             panic_with_error!(&e, Error::Limit);
         }
-        let old_distance = distance(&e, &target, before, &old);
-        let (turnover, _) = run(&e, &plan.actions, false, before);
+        let old_distance = distance(&e, &mut prices, &target, before, &old);
+        let (turnover, _) = run(&e, &mut prices, &plan.actions, false, before);
         let new = pricing::holdings(&e, true);
-        let after = pricing::equity_of(&e, &new).unwrap_or_else(|err| panic_with_error!(&e, err));
+        let after = pricing::equity_of(&e, &mut prices, &new)
+            .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, after);
-        if distance(&e, &target, after, &new) >= old_distance {
+        if distance(&e, &mut prices, &target, after, &new) >= old_distance {
             panic_with_error!(&e, Error::Target);
         }
         for (i, h) in new.iter().enumerate() {
             let a = c.assets.get(i as u32).unwrap();
             if matches!(a.kind, AssetKind::Settlement | AssetKind::Xlm) {
-                let old_spot = mark_value(&e, &h.asset, old.get(i as u32).unwrap().spot, false);
-                let new_spot = mark_value(&e, &h.asset, h.spot, false);
+                let old_spot = mark_value(
+                    &e,
+                    &mut prices,
+                    &h.asset,
+                    old.get(i as u32).unwrap().spot,
+                    false,
+                );
+                let new_spot = mark_value(&e, &mut prices, &h.asset, h.spot, false);
                 if new_spot < old_spot.min(mul_div(&e, after, 250, BPS, false)) {
                     panic_with_error!(&e, Error::Limit);
                 }
@@ -623,7 +648,15 @@ impl Vault {
             .actions
             .iter()
             .all(|a| matches!(a, Action::Withdraw(..)));
-        check_positions(&e, after, &target, &new, supplies, withdraw_only);
+        check_positions(
+            &e,
+            &mut prices,
+            after,
+            &target,
+            &new,
+            supplies,
+            withdraw_only,
+        );
         limits(&e, before, after, turnover);
         #[allow(deprecated)]
         e.events().publish(
@@ -641,15 +674,18 @@ impl Vault {
         if deadline < e.ledger().timestamp() {
             panic_with_error!(&e, Error::Expired);
         }
+        let mut prices = Prices::new(&e);
         let old = pricing::holdings(&e, true);
-        let before = pricing::equity_of(&e, &old).unwrap_or_else(|err| panic_with_error!(&e, err));
+        let before = pricing::equity_of(&e, &mut prices, &old)
+            .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, before);
         fees::settle(&e, Some(before), false);
         let cash = pricing::spot(&e, &storage::config(&e).usdc);
         let old_health = blend::health(&e);
-        let (turnover, purchases) = run(&e, &actions, true, before);
+        let (turnover, purchases) = run(&e, &mut prices, &actions, true, before);
         let new = pricing::holdings(&e, true);
-        let after = pricing::equity_of(&e, &new).unwrap_or_else(|err| panic_with_error!(&e, err));
+        let after = pricing::equity_of(&e, &mut prices, &new)
+            .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, after);
         let mut reduced = pricing::spot(&e, &storage::config(&e).usdc) > cash;
         for (i, h) in new.iter().enumerate() {
@@ -670,7 +706,7 @@ impl Vault {
         if !reduced {
             panic_with_error!(&e, Error::Limit);
         }
-        check_recovery(&e, before, after, &old, &new, old_health);
+        check_recovery(&e, &mut prices, before, after, &old, &new, old_health);
         limits(&e, before, after, turnover);
         #[allow(deprecated)]
         e.events()

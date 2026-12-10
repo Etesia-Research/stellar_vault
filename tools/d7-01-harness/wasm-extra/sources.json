@@ -1,0 +1,9 @@
+{
+ "blend_pool_factory_31328050.wasm": {
+  "role": "Blend v2 pool factory (pool-factory v2.0.0); the local pool is deployed through it so that the backstop's is_pool check on the first deposit runs real code",
+  "mainnet_contract": "CACUXRNBUFV7BFPKUDLVJFQI6H7EHHNSJPOFJSCWJCYUUYMORM6C63AL",
+  "wasm_hash": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
+  "fetched": "2026-12-09, stellar contract fetch --wasm-hash 3132...5ca9 --rpc-url https://soroban-rpc.mainnet.stellar.gateway.fm (CLI 28.1.0)",
+  "source_record": "doc-t3-02 doc/evidence/d7-19-mainnet-fact-sheet-2026-12-09/04-blend-pool.json: factory.instance.wasm_hash and hash_comparison.pool_factory (equal to the v2.0.0 release asset)"
+ }
+}

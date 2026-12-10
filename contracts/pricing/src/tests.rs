@@ -1,13 +1,13 @@
 extern crate std;
 use super::*;
-use etesia_vault::testutils::{refused, wasm_functions, wasm_imports};
+use etesia_vault::testutils::{invoked, refused, wasm_functions, wasm_imports};
 use soroban_sdk::{
     contract, contractimpl, symbol_short,
     testutils::{
         storage::Instance, Address as _, AuthorizedFunction, AuthorizedInvocation, Events, Ledger,
         MockAuth, MockAuthInvoke,
     },
-    vec, Executable, IntoVal, Map, Symbol, Val,
+    vec, Executable, IntoVal, Map, Symbol, TryFromVal, Val,
 };
 
 #[contract]
@@ -23,8 +23,11 @@ impl FeedFixture {
             .get(&symbol_short!("decimals"))
             .unwrap_or(14)
     }
-    pub fn resolution(_e: Env) -> u32 {
-        300
+    pub fn resolution(e: Env) -> u32 {
+        e.storage()
+            .instance()
+            .get(&symbol_short!("res"))
+            .unwrap_or(300)
     }
     pub fn lastprice(e: Env, asset: FeedAsset) -> Option<PriceData> {
         e.storage().instance().get(&asset)
@@ -220,7 +223,8 @@ fn source_failures_do_not_use_cached_marks() {
             .instance()
             .set(&symbol_short!("decimals"), &13u32)
     });
-    f.error(Error::Identity);
+    // The feed's metadata is checked at construction and migration only: a read does not see this change (A113).
+    assert_eq!(f.client().diagnose(&f.asset()).error, 0);
     f.e.as_contract(&f.s().numerator.contract, || {
         f.e.storage()
             .instance()
@@ -276,18 +280,21 @@ fn decimal_vectors_and_wide_arithmetic() {
     assert_eq!(math::ratio(&e, 1, 19, 1, 0), Err(Error::Invalid));
 }
 fn rejects(f: &Fixture, c: Config) {
+    refuses(f, c, Error::Config);
+}
+fn refuses(f: &Fixture, c: Config, error: Error) {
     // Call the constructor inside a fresh contract frame to inspect typed errors.
     f.e.as_contract(&f.provider, || {
         assert_eq!(
             Pricing::__constructor(f.e.clone(), c.clone(), f.authority.clone()),
-            Err(Error::Config)
+            Err(error)
         )
     });
     // A migration refuses the same configuration and writes nothing.
     f.set_schema(0);
     let storage = f.instance();
     f.auth(&f.authority, "migrate", (c.clone(),).into_val(&f.e));
-    assert_eq!(f.client().try_migrate(&c), Err(Ok(Error::Config)));
+    assert_eq!(f.client().try_migrate(&c), Err(Ok(error)));
     assert_eq!(f.instance(), storage);
 }
 #[test]
@@ -339,6 +346,112 @@ fn configuration_rejects_invalid_limits_and_conversion_identity() {
         c.sources.set(0, s);
         rejects(&f, c);
     }
+}
+
+/// The conversion fixture's configuration with one leg's feed replaced: by a feed whose `base`, `decimals` or
+/// `resolution` answer differs from the configured value, or, for `"none"`, by a contract without the feed functions.
+/// Each with the error that the constructor and a migration give.
+fn bad_feeds(f: &Fixture) -> std::vec::Vec<(Config, Error)> {
+    let mut out = std::vec::Vec::new();
+    for leg in 0..2 {
+        for field in ["base", "decimals", "res", "none"] {
+            let mut contract = f.c.usdc.clone();
+            if field != "none" {
+                contract = f.e.register(FeedFixture, ());
+                f.e.as_contract(&contract, || {
+                    let s = f.e.storage().instance();
+                    s.set(&symbol_short!("base"), &f.s().numerator.base);
+                    match field {
+                        "base" => s.set(
+                            &symbol_short!("base"),
+                            &FeedAsset::Other(symbol_short!("EUR")),
+                        ),
+                        "decimals" => s.set(&symbol_short!("decimals"), &13u32),
+                        _ => s.set(&symbol_short!("res"), &60u32),
+                    }
+                });
+            }
+            let mut c = f.c.clone();
+            let mut s = f.s();
+            if leg == 0 {
+                s.numerator.contract = contract;
+            } else {
+                let mut d = s.denominator.first().unwrap();
+                d.contract = contract;
+                s.denominator = vec![&f.e, d];
+            }
+            c.sources.set(0, s);
+            let error = if field == "none" {
+                Error::Invocation
+            } else {
+                Error::Identity
+            };
+            out.push((c, error));
+        }
+    }
+    out
+}
+#[test]
+fn construction_and_migration_refuse_a_feed_whose_metadata_differs_or_that_does_not_answer() {
+    let f = Fixture::new(true);
+    for (c, error) in bad_feeds(&f) {
+        refuses(&f, c, error);
+    }
+}
+#[test]
+fn migration_on_the_next_build_refuses_a_feed_whose_metadata_differs() {
+    let f = Fixture::build(true, Some(PRICING_WASM));
+    let p = f.client();
+    let new = f.upload(PRICING_WASM_2);
+    f.e.mock_all_auths();
+    p.upgrade(&new);
+    let storage = f.instance();
+    for (c, error) in bad_feeds(&f) {
+        f.auth(&f.authority, "migrate", (c.clone(),).into_val(&f.e));
+        assert_eq!(p.try_migrate(&c), Err(Ok(error)));
+        assert_eq!(f.instance(), storage);
+    }
+    f.auth(&f.authority, "migrate", (f.c.clone(),).into_val(&f.e));
+    p.migrate(&f.c);
+    assert_eq!(p.schema_version(), 2);
+}
+#[test]
+fn reads_call_lastprice_only_once_per_leg() {
+    let f = Fixture::new(true);
+    let feed = f.s().numerator.contract;
+    // Both legs of the fixture read the one feed contract.
+    let lastprice = || {
+        [
+            f.s().numerator.asset,
+            f.s().denominator.first().unwrap().asset,
+        ]
+        .map(|a| {
+            let a: Val = a.into_val(&f.e);
+            (
+                std::string::String::from("lastprice"),
+                soroban_sdk::xdr::ScVal::try_from_val(&f.e, &a).unwrap(),
+            )
+        })
+        .to_vec()
+    };
+    let mark = f.client().mark(&f.asset());
+    assert_eq!(invoked(&f.e, &feed), lastprice());
+    let d = f.client().diagnose(&f.asset());
+    assert_eq!(invoked(&f.e, &feed), lastprice());
+    assert_eq!((d.error, d.mark.clone()), (0, mark.clone()));
+    // A change of the feed's metadata after construction is not seen by a read (A113).
+    f.e.as_contract(&feed, || {
+        let s = f.e.storage().instance();
+        s.set(
+            &symbol_short!("base"),
+            &FeedAsset::Other(symbol_short!("EUR")),
+        );
+        s.set(&symbol_short!("decimals"), &13u32);
+        s.set(&symbol_short!("res"), &60u32);
+    });
+    assert_eq!(f.client().mark(&f.asset()), mark);
+    assert_eq!(invoked(&f.e, &feed), lastprice());
+    assert_eq!(f.client().diagnose(&f.asset()), d);
 }
 
 fn funded_vault(f: &Fixture) -> (Address, Address) {

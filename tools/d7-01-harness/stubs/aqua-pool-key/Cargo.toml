@@ -1,0 +1,24 @@
+# Test contract (D7-01 harness): computes the Aqua allowlist key the way a vault would, to check the
+# Python encoding in venues.py. Not a stub of any venue; never on a swap path.
+[package]
+name = "aqua-pool-key"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "=29.0.1"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+panic = "abort"
+codegen-units = 1
+lto = true
+
+[workspace]

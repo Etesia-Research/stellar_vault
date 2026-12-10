@@ -1,0 +1,21 @@
+[package]
+name = "simmem"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not a member of the repository workspace.
+[workspace]
+
+[dependencies]
+# The current host of stellar-rpc 30.0.0 (13e5351), with the features its preflight library enables
+# (cmd/stellar-rpc/lib/preflight/Cargo.toml and the root Cargo.toml of that tag).
+soroban-env-host = { version = "=30.0.0", features = ["recording_mode", "testutils"] }
+soroban-simulation = { version = "=30.0.0", features = ["unstable-next-api"] }
+# The XDR crate that host re-exports; `serde` only to print diagnostic events as JSON (the RPC enables it too).
+stellar-xdr = { version = "=30.0.0", features = ["serde"] }
+base64 = "0.22.0"
+sha2 = "0.10.7"
+rand = "0.8.5"
+serde_json = "1.0"
+ureq = { version = "2", default-features = false, features = ["json"] }
