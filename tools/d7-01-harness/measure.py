@@ -608,8 +608,8 @@ class Run:
         events = rec['simulation']['simmem']['default'].get('last_diagnostic_events') or []
         path = self.out.parent / 'rule-reverts.md'
         if not path.exists():
-            path.write_text(f'# Rule reverts, run `{self.label}`\n\nKnown facts (design): a Collateral-only or Release-only execute cannot '
-                            'pass the distance rule; Blend legs count toward turnover.\n\n')
+            path.write_text(f'# Rule reverts, run `{self.label}`\n\nKnown facts: a Collateral-only or Release-only execute passes or fails '
+                            'the distance rule on rounding; Blend legs count toward turnover.\n\n')
         with path.open('a') as f:
             f.write(f'## {self.profile} `{name}`\n\n- error: `{fig["node_error"]}` codes {fig["node_error_codes"]}\n'
                     f'- call: `{json.dumps(rec["call"])[:1500]}`\n- last diagnostic events (simmem): `{json.dumps(events)[-2500:]}`\n'
