@@ -100,6 +100,7 @@ Mainnet routing and liquidity for each asset are measured in the [limits calibra
 | [contracts/adapter](contracts/adapter) | DeFindex strategy adapter that mirrors the DeFindex strategy trait |
 | [deploy/testnet](deploy/testnet) | Testnet deployment manifest |
 | [docs/tranche-2/](docs/tranche-2/) | Tranche 2 records: stress matrix, limits calibration, alerts, runbook drills, mainnet checklist, NAV and latency evidence, quant code overview |
+| [docs/audits/](docs/audits/) | Security reviews: each finding with its response, and the full reports |
 | [docs/evidence/](docs/evidence/) | Transaction archive and its index, rebalance reconciliation, guard rejections, limits measurements, Tranche 1 records |
 | [docs/](docs/) | [Interfaces](docs/interfaces.md), [operations](docs/operations.md), [pricing](docs/pricing.md), Tranche 1 acceptance records ([vault](docs/acceptance.md), [pricing](docs/d3-acceptance.md)), [local network reproduction](docs/local-rpc.md) |
 | [scripts/](scripts/) | Checks, WASM fetch, local node, testnet deployment and evidence recording |
