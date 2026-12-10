@@ -46,7 +46,7 @@ All twelve findings were checked against the code. None of them allows funds to 
 
 **Report.** `Balance` and `Allowance` entries have their TTL extended to about 30 days when written, and reading them does not extend it. The report says an inactive holder's balance would expire and read as zero.
 
-**Response.** Acknowledged. When a persistent entry expires on Stellar, it is archived, not deleted. It is never read as zero. Since protocol 23, a transaction that uses an archived entry restores the entry itself when simulation lists it; a transaction built without that list fails. Anyone can also restore an entry with a `RestoreFootprint` operation. Anyone can also extend an entry's TTL at the network level. The vault provides `extend_ttl(owners, spenders)` for the executor (`contracts/vault/src/lib.rs:592`). The restore procedure, with the key formats of `Balance` and `Allowance` entries, is in the [operations runbook](../operations.md).
+**Response.** Acknowledged. When a persistent entry expires on Stellar, it is archived, not deleted. It is never read as zero. Since protocol 23, a transaction that uses an archived entry restores the entry itself when simulation lists it; a transaction built without that list fails. Anyone can also restore an entry with a `RestoreFootprint` operation. Anyone can also extend an entry's TTL at the network level. The report also says the contract offers no function to extend a TTL. That is not so: the vault provides `extend_ttl(owners, spenders)` for the executor (`contracts/vault/src/lib.rs:592`). The restore procedure, with the key formats of `Balance` and `Allowance` entries, is in the [operations runbook](../operations.md).
 
 ### A1-04: health check uses the Blend pool's own oracle (medium)
 
@@ -100,4 +100,4 @@ All twelve findings were checked against the code. None of them allows funds to 
 
 **Report.** `token::burn` uses `s.supply -= amount` (`contracts/vault/src/token.rs:54`).
 
-**Response.** Not applicable. `debit` first requires the holder to own `amount`, and supply is never less than the sum of balances. The supply is a signed number, so subtracting one non-negative value from another cannot wrap. Even so, an underflow would make the call fail because of `overflow-checks`.
+**Response.** Not applicable. `debit` first requires the holder to own `amount`, and supply is never less than the sum of balances. The supply is a signed number, so subtracting one non-negative value from another could not wrap even without that check. Even so, an underflow would make the call fail because of `overflow-checks`.
