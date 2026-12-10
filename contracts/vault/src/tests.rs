@@ -692,7 +692,7 @@ fn cooldown_overflow(f: Fixture) {
     for (epoch, cooldown, expected) in [
         // The largest cooldown whose sum fits: not elapsed.
         (2, u32::MAX - last, Err(Error::Limit.into())),
-        // The sum is 2^32: a host error before the `checked_add`.
+        // The sum is 2^32: a trap before the change, which the `checked_add` now makes `Limit`.
         (3, u32::MAX - last + 1, Err(Error::Limit.into())),
         (4, u32::MAX, Err(Error::Limit.into())),
         (5, 1, Ok(())),

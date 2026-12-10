@@ -168,7 +168,7 @@ fn a_rescue_inside_max_withdraw_returns_all_of_the_strategy_to_the_defindex_vaul
 }
 
 #[test]
-fn a_rescue_above_max_withdraw_reverts_as_a_whole_until_the_executor_frees_usdc() {
+fn a_rescue_above_what_the_vault_pays_reverts_as_a_whole_until_the_executor_frees_usdc() {
     let (f, a, dfx) = short(6_000 * U, 2_000 * U, 100 * U);
     let e = &f.e;
     let c = f.client();

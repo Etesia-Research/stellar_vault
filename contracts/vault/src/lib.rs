@@ -275,8 +275,8 @@ fn max_withdraw_of(e: &Env, prices: &mut Prices, owner: &Address) -> i128 {
         fees::preview(e, a).supply,
         false,
     );
-    // An open liquidation auction refuses every collateral withdrawal (pool/src/pool/submit.rs:170-177). Read only when
-    // a release would be counted; the pool's read of an absent auction traps, which a `try_` call returns.
+    // An open liquidation auction makes the pool refuse every submit from the vault (pool/src/pool/submit.rs:170-177).
+    // Read only when a release would count; the pool's read of an absent auction traps, which a `try_` call returns.
     let release = if debt > 0
         && release > 0
         && claim > usdc.spot

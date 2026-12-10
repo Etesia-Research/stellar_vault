@@ -2,9 +2,9 @@
 //!
 //! Storage written directly, not reached through the vault: `short` writes the vault's positions into the pool double
 //! and burns spot USDC; `set` and `set_min_collateral` write the double's reserve values and `min_collateral`. Two
-//! tests write the vault's own `Config`: `max_debt_bps` 0 with debt open, and `borrowing` off with collateral or debt
-//! open, a state that `configure` and `migrate` now refuse (`upgrade.rs` `rewrite`); it is kept as a state that storage
-//! written by earlier code can hold.
+//! tests write the vault's own `Config`: `max_debt_bps` 0 with debt open, a state `configure` can also reach; and
+//! `borrowing` off with collateral or debt open, which `configure` and `migrate` refuse (`upgrade.rs` `rewrite`), kept
+//! as a state that storage written by earlier code can hold.
 extern crate std;
 use crate::{
     blend::{PoolClient, Positions},

@@ -1065,9 +1065,10 @@ fn the_only_executable_change_is_the_wasm_update_inside_upgrade() {
 #[test]
 fn a_converting_migration_from_schema_1_may_change_assets_pool_or_pool_assets_where_no_holding_stands_in_the_way(
 ) {
-    for case in ["assets", "pool", "pool_assets"] {
-        // `pool` is set where the schema 1 vault has none; `pool_assets` is reduced where it has a pool.
-        let pooled = case == "pool_assets";
+    for case in ["assets", "pool", "pool_assets", "another pool", "no pool"] {
+        // `pool` is set where the schema 1 vault has none; `pool_assets` is reduced, and `pool` moved to another
+        // address or to none, where it has a pool.
+        let pooled = matches!(case, "pool_assets" | "another pool" | "no pool");
         let f = Fixture::from_wasm(VAULT_WASM_1, pooled, pooled);
         let (e, c) = (&f.e, f.client());
         let [_, two, _, _] = hashes(&f);
@@ -1091,6 +1092,19 @@ fn a_converting_migration_from_schema_1_may_change_assets_pool_or_pool_assets_wh
             "pool" => {
                 assert_eq!(kept.pool, None);
                 changed.pool = Some(f.pool.clone());
+            }
+            "another pool" | "no pool" => {
+                // The vault has no position in its pool.
+                assert_eq!(kept.pool, Some(f.pool.clone()));
+                let p = crate::blend::PoolClient::new(e, &f.pool).get_positions(&f.vault);
+                assert!(p.supply.is_empty() && p.collateral.is_empty() && p.liabilities.is_empty());
+                if case == "another pool" {
+                    changed.pool = Some(Address::generate(e));
+                } else {
+                    // `validate`: without a pool, `pool_assets` is empty.
+                    changed.pool = None;
+                    changed.pool_assets = vec![e];
+                }
             }
             _ => {
                 // The vault has no pool position.

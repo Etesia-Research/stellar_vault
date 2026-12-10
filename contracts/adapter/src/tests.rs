@@ -604,6 +604,9 @@ fn upgrade_needs_the_vault_admin_and_is_closed_by_the_vault_lock() {
     let code = a.executable();
     let hash = e.deployer().upload_contract_wasm(ADAPTER_WASM);
     let args: Vec<Val> = (hash.clone(),).into_val(e);
+    // `events().all()` leaves out every event of a failed call (soroban-sdk `events.rs`: `Events::all` keeps only events
+    // whose `failed_call` is false), so the checks of a refused upgrade below confirm the refusal and cannot detect a
+    // publish placed before it. That a refused call leaves no event is the host's rollback of the failed frame.
     e.mock_auths(&[]);
     refused(e, call(e, &a, "upgrade", args.clone()), &f.admin);
     assert_eq!(e.events().all(), events(&f, &a, &[]));
@@ -1042,7 +1045,8 @@ fn a_trap_in_the_vault_s_withdraw_fails_the_adapter_s_call_and_is_not_insufficie
     assert_eq!(AdapterClient::new(e, &a).balance(&f.user), held);
 }
 #[test]
-fn every_refusal_of_the_vault_s_withdraw_is_insufficient_balance_and_moves_nothing() {
+fn a_refusal_of_the_vault_s_withdraw_above_the_claim_on_a_stale_mark_or_above_spot_is_insufficient_balance_and_moves_nothing(
+) {
     let f = Fixture::new(false, false);
     let e = &f.e;
     let (a, dfx) = stack(&f);
@@ -1088,6 +1092,121 @@ fn every_refusal_of_the_vault_s_withdraw_is_insufficient_balance_and_moves_nothi
     let before = state();
     refused_by_the_vault(&f, &a, &dfx, spot + 1, Error::Liquidity);
     assert_eq!(state(), before);
+}
+#[test]
+fn a_refusal_by_the_usdc_token_inside_the_vault_s_withdraw_is_insufficient_balance_and_moves_nothing(
+) {
+    use soroban_sdk::{
+        testutils::storage::Instance as _,
+        token::StellarAssetClient,
+        xdr::{AccountFlags, AccountId, LedgerEntryData, LedgerKey, LedgerKeyAccount},
+    };
+    use std::{rc::Rc, string::ToString};
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let (a, dfx) = stack(&f);
+    assert_eq!(deposit(&f, &dfx, 9 * SEED_ASSETS, false), Ok(()));
+    assert_eq!(
+        rebalance(
+            &f,
+            &dfx,
+            defindex::Instruction::Invest(a.clone(), 9 * SEED_ASSETS)
+        ),
+        Ok(())
+    );
+    let strategy = AdapterClient::new(e, &a);
+    let held = strategy.balance(&dfx);
+    assert_eq!(held, 9 * SEED_ASSETS);
+    // A deauthorization needs the issuer flag AUTH_REVOCABLE. The fixture keeps no handle on the USDC issuer: its
+    // account, named by the asset contract's `name()` ("aaa:G..."), gets the flag in its ledger entry, written as
+    // soroban-sdk's `StellarAssetIssuer::set_flag` writes it.
+    let name = TokenClient::new(e, &f.usdc).name().to_string();
+    let issuer = Address::from_str(e, name.split_once(':').unwrap().1);
+    let key = Rc::new(LedgerKey::Account(LedgerKeyAccount {
+        account_id: AccountId::try_from(&issuer).unwrap(),
+    }));
+    let (entry, live_until) = e.host().get_ledger_entry(&key).unwrap().unwrap();
+    let mut entry = (*entry).clone();
+    let LedgerEntryData::Account(ref mut account) = entry.data else {
+        panic!("not an account")
+    };
+    account.flags |= AccountFlags::RevocableFlag as u32;
+    e.host()
+        .add_ledger_entry(&key, &Rc::new(entry), live_until)
+        .unwrap();
+    // A receiver whose USDC balance the asset's admin has deauthorized.
+    let to = Address::generate(e);
+    let sac = StellarAssetClient::new(e, &f.usdc);
+    e.mock_all_auths();
+    sac.set_authorized(&to, &false);
+    e.mock_auths(&[]);
+    assert!(!sac.authorized(&to));
+    let state = || {
+        (
+            (
+                usdc(&f, &a),
+                usdc(&f, &dfx),
+                usdc(&f, &f.vault),
+                usdc(&f, &to),
+            ),
+            f.client().balance(&a),
+            f.client().state(),
+            e.as_contract(&a, || e.storage().instance().all()),
+        )
+    };
+    let before = state();
+    let amount = SEED_ASSETS;
+    assert!(amount < held && amount < f.client().liquid_assets());
+    // The vault's own withdraw to that receiver (asked as the adapter, owner and operator): it burns the shares, then
+    // the USDC token's `transfer` refuses with its `BalanceDeauthorizedError`, contract error 11 (soroban-env-host
+    // `builtin_contracts/contract_error.rs`), which reaches the caller unchanged. The vault's `CatchUp` has the same
+    // code, but it needs more than a year since the last fee checkpoint, and no time has passed.
+    let refusal = soroban_sdk::Error::from_contract_error(11);
+    assert_eq!(refusal, Error::CatchUp.into());
+    assert_eq!(
+        e.as_contract(&a, || f.client().try_withdraw(&amount, &to, &a, &a)),
+        Err(Ok(refusal))
+    );
+    // The first error of the call in the host's diagnostic events: raised by the USDC token, with its message. The
+    // vault's own error events come after it and relay it.
+    let error = ScVal::Symbol("error".try_into().unwrap());
+    let first = e.host().get_events().unwrap().0.into_iter().find_map(|h| {
+        let ContractEventBody::V0(body) = h.event.body;
+        (h.event.type_ == ContractEventType::Diagnostic && body.topics.first() == Some(&error))
+            .then(|| {
+                (
+                    h.event.contract_id.map(ScAddress::Contract),
+                    body.topics.get(1).cloned(),
+                    body.data,
+                )
+            })
+    });
+    assert_eq!(
+        first,
+        Some((
+            Some(ScAddress::from(&f.usdc)),
+            Some(ScVal::Error(soroban_sdk::xdr::ScError::Contract(11))),
+            ScVal::try_from_val(e, &String::from_str(e, "balance is deauthorized").to_val())
+                .unwrap(),
+        ))
+    );
+    assert_eq!(state(), before);
+    // The adapter, called by its parent with that receiver: `InsufficientBalance`, nothing moved.
+    assert_eq!(
+        e.as_contract(&dfx, || strategy.try_withdraw(&amount, &dfx, &to)),
+        Err(Ok(StrategyError::InsufficientBalance))
+    );
+    assert_eq!(state(), before);
+    // The admin authorizes the receiver again, and nothing else changes: the same call passes and pays it.
+    e.mock_all_auths();
+    sac.set_authorized(&to, &true);
+    e.mock_auths(&[]);
+    assert_eq!(
+        e.as_contract(&dfx, || strategy.try_withdraw(&amount, &dfx, &to)),
+        Ok(Ok(held - amount))
+    );
+    assert_eq!(usdc(&f, &to), amount);
+    assert_eq!(usdc(&f, &f.vault), before.0 .2 - amount);
 }
 #[test]
 fn harvest_states_the_price_per_share_at_par_and_after_a_known_gain() {
@@ -1138,6 +1257,9 @@ fn bind_publishes_its_parent_and_a_refused_bind_publishes_nothing() {
     let a = unbound(&f);
     let dfx = created(&f, &a);
     let args: Vec<Val> = (&dfx,).into_val(e);
+    // `events().all()` leaves out every event of a failed call (soroban-sdk `events.rs`: `Events::all` keeps only events
+    // whose `failed_call` is false), so the checks of a refused bind, here and below, confirm the refusal and cannot
+    // detect a publish placed before it. That a refused call leaves no event is the host's rollback of the failed frame.
     e.mock_auths(&[]);
     refused(e, call(e, &a, "bind", args.clone()), &f.admin);
     assert_eq!(e.events().all(), events(&f, &a, &[]));

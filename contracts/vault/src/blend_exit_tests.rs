@@ -593,6 +593,42 @@ fn with_debt_open_an_unusable_pool_oracle_price_makes_max_withdraw_and_max_redee
 }
 
 #[test]
+fn with_debt_open_and_fresh_marks_an_unusable_pool_oracle_price_makes_execute_pricing() {
+    for case in 0..4 {
+        let f = short(6_000 * U, 2_000 * U, 100 * U);
+        let c = f.client();
+        // 1 USDC into the Reserve asset: nearer the target and inside every limit. It makes no pool request, so the
+        // pool does not read its oracle; the vault's health read in `check_positions` does.
+        let plan = || vec![&f.e, Action::Swap(f.swap(&f.usdc, &f.reserve, U))];
+        let snapshot = || {
+            (
+                c.state(),
+                pool(&f).get_positions(&f.vault),
+                [&f.usdc, &f.xlm, &f.reserve].map(|a| TokenClient::new(&f.e, a).balance(&f.vault)),
+            )
+        };
+        unusable_usdc_price(&f, case);
+        // The vault's own marks are fresh: its equity answers in the same state, so the `Pricing` is not theirs.
+        assert_eq!(c.try_total_assets(), Ok(Ok(10_000 * U)), "case {case}");
+        let before = snapshot();
+        assert_eq!(
+            execute(&f, plan(), 0),
+            Err(Error::Pricing.into()),
+            "case {case}"
+        );
+        assert_eq!(snapshot(), before, "case {case}");
+        // The price usable again (the oracle double's default: 1, dated now): the same plan passes.
+        f.e.as_contract(&f.oracle, || {
+            let storage = f.e.storage().instance();
+            storage.remove(&f.usdc);
+            storage.remove(&(symbol_short!("nolast"), f.usdc.clone()));
+        });
+        execute(&f, plan(), 0).unwrap();
+        assert_eq!(c.state().nonce, before.0.nonce + 1, "case {case}");
+    }
+}
+
+#[test]
 fn without_debt_the_release_is_bounded_by_the_collateral_and_pool_cash_only() {
     // Collateral 2,000 and no debt; spot 6,100, so that the claim of 9,000 does not bind. Nobody borrows USDC: the
     // pool's cash is the collateral. A plan cannot leave collateral without debt: opened with 700 XLM (health 1,900 /
@@ -728,6 +764,42 @@ fn at_the_lowest_xlm_weight_with_debt_at_the_bound_no_exit_passes_until_an_exemp
     assert_eq!(l.max(), 0);
     // A withdraw of one unit, from spot: refused after the payout by the debt bound, with no pool request.
     assert!(!refused(&f, 1));
+    assert_eq!(c.max_redeem(&f.user), 0);
+    // A withdraw of all spot USDC, the same.
+    let spot = held(usdc).spot;
+    assert!(!refused(&f, spot));
+    // A withdraw of 1 USDC above spot: the release is asked of the pool, and the withdraw is refused.
+    assert!(refused(&f, spot + U));
+    // A redeem of `shares` with the user's exact authorization: its error and whether the pool's `submit` was reached,
+    // after checking that nothing moved.
+    let redeem = |shares: i128| {
+        let snapshot = || {
+            (
+                c.state(),
+                c.holdings(),
+                pool(&f).get_positions(&f.vault),
+                c.balance(&f.user),
+                TokenClient::new(&f.e, usdc).balance(&f.user),
+                TokenClient::new(&f.e, usdc).balance(&f.pool),
+            )
+        };
+        let before = snapshot();
+        let args = (shares, &f.user, &f.user, &f.user);
+        f.auth(&f.user, "redeem", args.into_val(&f.e));
+        let err = c.try_redeem(&shares, &f.user, &f.user, &f.user);
+        let submitted = invoked(&f.e, &f.pool).iter().any(|(n, _)| n == "submit");
+        assert_eq!(snapshot(), before);
+        (err.unwrap_err().unwrap(), submitted)
+    };
+    // All the user's shares, a claim of 9,000: the release of 3,050 it needs is asked of the pool, and the redeem is
+    // refused.
+    let shares = c.balance(&f.user);
+    assert_eq!(c.convert_to_assets(&shares), 9_000 * U);
+    assert_eq!(redeem(shares), (Error::Liquidity.into(), true));
+    // The shares of 1 USDC, paid from spot: refused after the payout by the debt bound, with no pool request.
+    let shares = c.convert_to_shares(&U);
+    assert_eq!(c.convert_to_assets(&shares), U);
+    assert_eq!(redeem(shares), (Error::Liquidity.into(), false));
     // An exempt `unwind` repays the 250 XLM held: debt 4,750, and the window's counters do not move.
     let state = c.state();
     unwind(
