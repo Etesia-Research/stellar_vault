@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Testnet only: release v0.2.0-rc.1 of the pricing provider and the vault, on the dependency stack of
 deploy/testnet/t3-stack.json (with one USDC payment to etesia-admin for the vault's seed), and the manifest
-deploy/testnet/t3-vault.json. The code is uploaded from the release assets
+deploy/testnet/t3-vault.json; mode trustline adds etesia-liquidity's tAQUA trustline, mode feed extends the instance of the
+tAQUA source's Reflector feed, mode deposit makes the vault's first deposit. The code is uploaded from the release assets
 in artifacts/local/release-v0.2.0-rc.1/, never from a local build; each file's SHA-256 must equal its line in
 deploy/releases/SHA256SUMS, and the deployed instances must run exactly that hash.
-Run from the vault root: python3 scripts/testnet-release.py <provider|vault|manifest|status> [--yes].
+Run from the vault root: python3 scripts/testnet-release.py <provider|vault|trustline|feed|deposit|manifest|status> [--yes].
 
 Without --yes a mode prints its plan and sends nothing. The step framework, state file, command log and receipts are
 those of scripts/testnet-stack.py (step keys r1_*): a step's hashes are saved before inclusion is checked, and a rerun
@@ -26,7 +27,7 @@ RELEASE, COMMIT = "v0.2.0-rc.1", "dba7b70bb06c4ca5b64ca2c6d5d3b3aca9d2adc2"
 ASSETS = stack.OUT / f"release-{RELEASE}"
 SUMS = ROOT / "deploy/releases/SHA256SUMS"
 OUTPUT = ROOT / "deploy/testnet/t3-vault.json"
-USAGE = "usage: testnet-release.py <provider|vault|manifest|status> [--yes]"
+USAGE = "usage: testnet-release.py <provider|vault|trustline|feed|deposit|manifest|status> [--yes]"
 PRICING_WASM, VAULT_WASM = "etesia-pricing.wasm", "etesia-vault.wasm"
 # Deployed by etesia-admin at salt sha256(alias); main asserts the derived ids.
 PROVIDER_ALIAS, PROVIDER = "etesia-pricing-r1", "CAENPTP3UQZKY7HZ73SQ43SCTQXZNUDHKRETOZ5N6ZNEOAYVKMCYO4RN"
@@ -40,6 +41,15 @@ GUARDIAN = "GCVI25VJYHIDZYGUW62ZCH6N2NWUVJGSCPLJP6UV2MMM5BVYBFVUFLPQ"  # signs n
 FEED_USDC = "CA2E53VHFZ6YSWQIEIPBXJQGT6VW3VKWWZO555XKRQXYJ63GEBJJGHY7"
 SEED, SHARE_MULTIPLIER = 10_000_000_000, 100_000  # the vault constructor's SEED_ASSETS (1,000 USDC) and share multiplier
 TOP_UP = 20 * stack.S  # USDC paid by etesia-liquidity to etesia-admin: the admin's shortfall for the seed, 2026-12-10
+# The off-chain services key their stores (indexer cursor, alert state) by this string and the vault's name: this deployment
+# has its own string, and the Tranche 2 stores stay as that deployment's record.
+EPOCH = "pre-2026-12-16-reset-t3"
+# The keeper reads the mark of every non-settlement asset each cycle: an archived feed instance would make every cycle skip
+# on pricing. On 2026-12-10 the instance of the tAQUA source's feed lived only to ledger 6,184,714.
+FEED_EXTEND = 200_000  # ledgers asked of `contract extend`
+FEED_LIVE_UNTIL = 6_345_000  # past the 2026-12-16 reset plus the monitor's limit of 51,840 ledgers
+DEPOSITOR, DEPOSIT = "etesia-exit-drill", 10 * stack.S  # the vault's first deposit: 10 USDC
+stack.EXPECTED[DEPOSITOR] = "GBQF33UD26K7D5P4JNJ2F7WUVDZFK46LVNJ64YDTPCWHHQR25KHZHLLK"  # read by the key check
 
 deps = json.loads(stack.MANIFEST.read_text())
 symbols = {a["symbol"]: a for a in deps["assets"]}
@@ -228,10 +238,81 @@ def vault_checks():
     return rows
 
 
-stack.BUILDERS.update(provider=provider_steps, vault=vault_steps)
-stack.CHECKS.update(provider=provider_checks, vault=vault_checks)
+def trustline_steps():
+    # The services' liquidity loop reads the float account's balance of every manifest asset, and the asset contract's
+    # balance fails for an account without a trustline.
+    liquidity, asset = stack.EXPECTED[stack.LIQUIDITY], symbols["tAQUA"]["classic"]
+    return [{"key": "r1_trust_liquidity_taqua", "signer": stack.LIQUIDITY, "optional": True, "text": f"tx new change-trust --line {asset}",
+             "effect": lambda: stack.balance(liquidity, asset) is not None,
+             "run": lambda _: (None, stack.command(["tx", "new", "change-trust", "--source-account", stack.LIQUIDITY, "--line", asset, "--network", "testnet"])[1])}]
+
+
+def trustline_checks():
+    xlm = stack.balance(stack.EXPECTED[stack.LIQUIDITY], "native")
+    return [(f"{stack.LIQUIDITY} holds {stack.shown(xlm)} XLM; a trustline raises its reserve, at least 10 wanted", isinstance(xlm, int) and xlm >= 10 * stack.S)]
+
+
+def live_until(contract):
+    """The live-until ledger of a contract's instance entry; None when the RPC returns no entry."""
+    entries = stack.fetch("contract-data", "--contract", contract, "--instance")
+    return entries[0]["liveUntilLedgerSeq"] if entries else None
+
+
+def feed_steps():
+    feed = STAND_IN["contract"]
+
+    def after():
+        if (until := live_until(feed) or 0) < FEED_LIVE_UNTIL:
+            sys.exit(f"r1_extend_feed_instance: the instance lives to ledger {until}, below {FEED_LIVE_UNTIL}")
+    return [{"key": "r1_extend_feed_instance", "signer": ADMIN, "after": after, "effect": lambda: (live_until(feed) or 0) >= FEED_LIVE_UNTIL,
+             "text": f"contract extend --id {feed} --ledgers-to-extend {FEED_EXTEND} --durability persistent (the instance entry); "
+                     f"it must then live to ledger {FEED_LIVE_UNTIL} at least",
+             "run": lambda _: (None, stack.command(["contract", "extend", "--id", feed, "--ledgers-to-extend", str(FEED_EXTEND), "--durability", "persistent",
+                                                    "--source-account", ADMIN, "--network", "testnet"])[1])}]
+
+
+def feed_checks():
+    until, ledger, xlm = live_until(STAND_IN["contract"]), stack.latest()[0], stack.balance(ADMIN_ADDRESS, "native")
+    return [(f"feed {STAND_IN['contract']} instance lives to ledger {until}; latest ledger {ledger}", until is not None and until >= ledger),
+            (f"{ADMIN} holds {stack.shown(xlm)} XLM; at least 10 wanted", isinstance(xlm, int) and xlm >= 10 * stack.S)]
+
+
+def shares():
+    return int(view(VAULT, "balance", id=stack.EXPECTED[DEPOSITOR]))
+
+
+def deposit_steps():
+    d = stack.EXPECTED[DEPOSITOR]
+
+    def after():
+        record = state["r1_first_deposit"]
+        if "after" not in record:
+            record["after"] = {"shares": shares(), "total_assets": int(view(VAULT, "total_assets")), "supply": int(view(VAULT, "state")["supply"]),
+                               "usdc": stack.balance(d, USDC_CLASSIC), "ledger": stack.latest()[0]}
+            stack.save()
+        print("first deposit", json.dumps(record["after"], indent=2), flush=True)
+        returned = record.get("returned")
+        print(f"shares held {record['after']['shares']}, returned by deposit {returned}", flush=True)
+        if returned is None or int(returned) != record["after"]["shares"]:
+            sys.exit("r1_first_deposit: the shares held differ from the shares returned")
+    return [stack.call("r1_first_deposit", DEPOSITOR, VAULT, "deposit", {"assets": DEPOSIT, "receiver": d, "from": d, "operator": d}, lambda: shares() > 0, after)]
+
+
+def deposit_checks():
+    d, deposited = stack.EXPECTED[DEPOSITOR], "transactions" in state.get("r1_first_deposit", {})
+    held, vault_state, room = stack.balance(d, USDC_CLASSIC), view(VAULT, "state"), int(view(VAULT, "max_deposit", receiver=d))
+    return [(f"{DEPOSITOR} holds {stack.shown(held)} USDC; the deposit needs {stack.units(DEPOSIT)}" + ("; the deposit is done" if deposited else ""),
+             deposited or (isinstance(held, int) and held >= DEPOSIT)),
+            (f"vault state() paused {vault_state['paused']}", vault_state["paused"] is False),
+            (f"vault max_deposit({DEPOSITOR}) {room}, at least {DEPOSIT}", room >= DEPOSIT),
+            (f"vault preview_deposit({DEPOSIT}) {view(VAULT, 'preview_deposit', assets=DEPOSIT)} shares; total_assets() {view(VAULT, 'total_assets')}; "
+             f"state().supply {vault_state['supply']}", True)]
+
+
+stack.BUILDERS.update(provider=provider_steps, vault=vault_steps, trustline=trustline_steps, feed=feed_steps, deposit=deposit_steps)
+stack.CHECKS.update(provider=provider_checks, vault=vault_checks, trustline=trustline_checks, feed=feed_checks, deposit=deposit_checks)
 stack.FINISH.update(provider=provider_marks)
-stack.DEPENDS.update(provider=[], vault=["provider"])
+stack.DEPENDS.update(provider=[], vault=["provider"], trustline=[], feed=[], deposit=["vault"])
 
 
 def manifest(yes):
@@ -245,7 +326,7 @@ def manifest(yes):
     contracts = [VAULT, PROVIDER, AGGREGATOR, ROUTER, FACTORY, *VAULT_CONFIG["route_contracts"], POOL, EXTERNAL, STAND_IN["contract"], *(a["address"] for a in ORDER)]
     result = {
         "label": "Testnet deployment of release v0.2.0-rc.1; Etesia-deployed copies of mainnet code and Etesia-issued stand-in assets are labelled; no mainnet claim",
-        "network_epoch": stack.tranche_2["network_epoch"], "passphrase": stack.PASSPHRASE,
+        "network_epoch": EPOCH, "passphrase": stack.PASSPHRASE,
         "release": {"tag": RELEASE, "commit": COMMIT, "assets": {n: listed(n) for n in (PRICING_WASM, VAULT_WASM)}},
         "aggregator": AGGREGATOR, "aggregator_config": view(AGGREGATOR, "config"), "factory": FACTORY,
         "pairs": [{"address": p["address"], "label": p["label"]} for a in VAULT_CONFIG["route_contracts"] for p in deps["soroswap"]["pairs"] if p["address"] == a],
@@ -267,7 +348,7 @@ def manifest(yes):
 
 
 def status(_yes):
-    for mode in ("provider", "vault"):
+    for mode in ("provider", "vault", "trustline", "feed", "deposit"):
         print(f"mode {mode}:")
         for n, s in enumerate(stack.BUILDERS[mode](), 1):
             print(stack.describe(n, s))
@@ -285,7 +366,7 @@ if __name__ == "__main__":
     mode, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
     if rest not in ([], ["--yes"]):
         sys.exit(USAGE)
-    if mode in ("provider", "vault"):
+    if mode in ("provider", "vault", "trustline", "feed", "deposit"):
         stack.mode_run(mode, rest == ["--yes"])
     elif mode in ("manifest", "status"):
         {"manifest": manifest, "status": status}[mode](rest == ["--yes"])

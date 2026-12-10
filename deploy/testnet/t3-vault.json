@@ -1,6 +1,6 @@
 {
   "label": "Testnet deployment of release v0.2.0-rc.1; Etesia-deployed copies of mainnet code and Etesia-issued stand-in assets are labelled; no mainnet claim",
-  "network_epoch": "pre-2026-12-16-reset",
+  "network_epoch": "pre-2026-12-16-reset-t3",
   "passphrase": "Test SDF Network ; September 2015",
   "release": {
     "tag": "v0.2.0-rc.1",
@@ -232,7 +232,7 @@
     "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7": "stellar-asset",
     "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC": "stellar-asset"
   },
-  "code_ledger": 6175048,
+  "code_ledger": 6175432,
   "transactions": {
     "r1_pricing_upload": {
       "signer": "etesia-admin",
@@ -281,6 +281,16 @@
           "hash": "2c937ffd22dcfd64e80beb96aa1c57cc8107827c477d8ea9592ec80bb71f1a78",
           "ledger": 6175043,
           "created_at": "2026-12-10T10:34:25+00:00"
+        }
+      ]
+    },
+    "r1_trust_liquidity_taqua": {
+      "signer": "etesia-liquidity",
+      "transactions": [
+        {
+          "hash": "18ec88dc6f43945e673a04fdd56335dffea7855da573fd407d779b87a67a91d2",
+          "ledger": 6175430,
+          "created_at": "2026-12-10T11:06:40+00:00"
         }
       ]
     }
