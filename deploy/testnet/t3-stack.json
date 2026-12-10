@@ -1,0 +1,820 @@
+{
+  "label": "Testnet dependency stack of the vault revision; Etesia-deployed copies of mainnet code and Etesia-issued stand-in assets are labelled; no mainnet claim",
+  "passphrase": "Test SDF Network ; September 2015",
+  "ledgers": {
+    "first": 6168236,
+    "last": 6168239
+  },
+  "identities": [
+    {
+      "alias": "etesia-admin",
+      "address": "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
+      "role": "Admin of every Etesia-deployed contract; backstop depositor"
+    },
+    {
+      "alias": "etesia-realign",
+      "address": "GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
+      "role": "Issuer of the stand-in assets; seeds the stand-in pair"
+    },
+    {
+      "alias": "etesia-v3-treasury",
+      "address": "GB4QNF6OLNA2FV4EJHFWYCP7KNDDCO5Y72G4QCY5WJM6PZ23GSHH3OER",
+      "role": "Aggregator treasury"
+    },
+    {
+      "alias": "etesia-liquidity",
+      "address": "GBRMIDTCRLFOOQR4UZWUOBZ6AAMOHZTD2ONQWKBQKHH7HCYILYNTFQEP",
+      "role": "Pays XLM to the lender (one payment)"
+    },
+    {
+      "alias": "etesia-t3-lender",
+      "address": "GAPVM3QLBPA7HKKYZS4GAENHYTM5VBQ4Y3IV2OOOMWZ223E2PTE7QPUA",
+      "role": "Supplies XLM to the pool (mode liquidity)"
+    },
+    {
+      "alias": "etesia-t3-borrower",
+      "address": "GDRZODO5ML2MCO6LLHWCABQMCEYV4MIXIEVGH4GLDUQDR6OTLZLG6B7B",
+      "role": "Borrows XLM against USDC collateral and runs the swap check (mode prove)"
+    }
+  ],
+  "assets": [
+    {
+      "symbol": "USDC",
+      "address": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "classic": "USDC:GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56",
+      "decimals": 7,
+      "etesia_made": false,
+      "label": "Blend testnet USDC"
+    },
+    {
+      "symbol": "XLM",
+      "address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "classic": "native",
+      "decimals": 7,
+      "etesia_made": false,
+      "label": "native XLM SAC"
+    },
+    {
+      "symbol": "tRESERVE",
+      "address": "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7",
+      "classic": "tRESERVE:GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
+      "decimals": 7,
+      "etesia_made": true,
+      "label": "Etesia-issued reserve stand-in, marked at par to Reflector USDC"
+    },
+    {
+      "symbol": "tAQUA",
+      "address": "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN",
+      "classic": "tAQUA:GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
+      "decimals": 7,
+      "etesia_made": true,
+      "label": "Etesia-issued stand-in for AQUA, priced from the Reflector testnet key of mainnet AQUA"
+    },
+    {
+      "symbol": "tBLND",
+      "address": "CA7UPKMHJVCGCTZQH3T5WCJX5XGESXLXAALUOL7XXUHUC3LU4VEFWLX4",
+      "classic": "tBLND:GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
+      "decimals": 7,
+      "etesia_made": true,
+      "label": "Etesia-issued stand-in for BLND, used only as the backstop token's BLND side"
+    }
+  ],
+  "stand_in": {
+    "asset": "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN",
+    "classic": "tAQUA:GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
+    "pair": "CAFMOVOMZ2ODRTTWUTFIUI63GAKQT3CTXWJ6PE5UT75IUCJVLHSHRSND",
+    "feed": {
+      "contract": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+      "asset": {
+        "Stellar": "CDJF2JQINO7WRFXB2AAHLONFDPPI4M3W2UM5THGQQ7JMJDIEJYC4CMPG"
+      },
+      "base": {
+        "Stellar": "CA2E53VHFZ6YSWQIEIPBXJQGT6VW3VKWWZO555XKRQXYJ63GEBJJGHY7"
+      },
+      "decimals": 14,
+      "resolution": 300
+    }
+  },
+  "blend": {
+    "pool": "CDWFAZ3ATRBZJ6XUPYTQDIJQH5GNKTURFDZCDF6YYTZYJVOCTNXXBBTZ",
+    "name": "Etesia testnet",
+    "admin": "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
+    "config": {
+      "bstop_rate": 2000000,
+      "max_positions": 6,
+      "min_collateral": "50000000",
+      "oracle": "CCYUQMEPMAOB46XCE635LFCR62LAHAUAW2ZD45HCNF53DL3TD6FZPO75",
+      "status": 0
+    },
+    "reserves": [
+      {
+        "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "config": {
+          "c_factor": 7500000,
+          "decimals": 7,
+          "enabled": true,
+          "index": 0,
+          "l_factor": 7500000,
+          "max_util": 7000000,
+          "r_base": 100000,
+          "r_one": 300000,
+          "r_three": 50000000,
+          "r_two": 3000000,
+          "reactivity": 50,
+          "supply_cap": "100000000000000000",
+          "util": 4000000
+        }
+      },
+      {
+        "asset": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+        "config": {
+          "c_factor": 9500000,
+          "decimals": 7,
+          "enabled": true,
+          "index": 1,
+          "l_factor": 9500000,
+          "max_util": 9000000,
+          "r_base": 300000,
+          "r_one": 400000,
+          "r_three": 50000000,
+          "r_two": 1200000,
+          "reactivity": 20,
+          "supply_cap": "10000000000000000",
+          "util": 8000000
+        }
+      }
+    ],
+    "oracle": {
+      "address": "CCYUQMEPMAOB46XCE635LFCR62LAHAUAW2ZD45HCNF53DL3TD6FZPO75",
+      "base": {
+        "Other": "USD"
+      },
+      "decimals": 7,
+      "max_age": 900,
+      "oracles": [
+        {
+          "address": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+          "decimals": 14,
+          "index": 0,
+          "resolution": 300
+        }
+      ],
+      "asset_configs": {
+        "{\"Stellar\":\"CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU\"}": {
+          "asset": {
+            "Other": "USDC"
+          },
+          "max_dev": 20,
+          "oracle_index": 0
+        },
+        "{\"Stellar\":\"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC\"}": {
+          "asset": {
+            "Other": "XLM"
+          },
+          "max_dev": 60,
+          "oracle_index": 0
+        }
+      }
+    },
+    "backstop": "CDR2NCOG3JDG3HQBK4UUQITOTG4VW2ODZ5MAUNYGXVB6L7QYDH5OV7IZ",
+    "backstop_token": "CCTJ367X7PEXFT6OPKMZNY6H3FSTX264KZCK74TEF6VMUPZOBKDYNBP3",
+    "pool_factory": "CDECGK6VFWFMX6PM5W2R2JPYXUXWGCLCQKHFD2DX7TTRDB5U52D4EX6M",
+    "emitter": {
+      "address": "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
+      "note": "an account: no emissions"
+    },
+    "backstop_pool_data": {
+      "blnd": "10000000000000",
+      "q4w_pct": "0",
+      "shares": "1000000000",
+      "token_spot_price": "250000000",
+      "tokens": "1000000000",
+      "usdc": "5000000000"
+    }
+  },
+  "aggregator": {
+    "address": "CCRVMFYFWL4P62SIZ5XJEOMN24GWC2PMLOYBZSDO2HIMPXY4JTLUZVCL",
+    "config": {
+      "admin": "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
+      "aqua_router": "CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD",
+      "min_partner_bps": 25,
+      "paused": false,
+      "pend_admin": null,
+      "protocol_bps": 10,
+      "soroswap_router": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+      "treasury": "GB4QNF6OLNA2FV4EJHFWYCP7KNDDCO5Y72G4QCY5WJM6PZ23GSHH3OER"
+    },
+    "tranche_2_copy": {
+      "address": "CBE32GUTQH657PTGU2ILOCY44QCOYTKKVMFW5TWFPTBZYSIMTZVUV5TH",
+      "code_hash": "437653282e9c93b0b4d736d8fde01bf002adefb61bfb75917e609f5336ee3190",
+      "label": "Tranche 2 copy, other code, not used by the revision"
+    }
+  },
+  "soroswap": {
+    "factory": "CDP3HMUH6SMS3S7NPGNDJLULCOXXEPSHY4JKUKMBNQMATHDHWXRRJTBY",
+    "router": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+    "pairs": [
+      {
+        "address": "CBR76WMT6J733CCVBP23M2EL5QGP5HXLPEFNFZGZ7IB6QHOJAHP7YM3V",
+        "tokens": [
+          "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+          "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+        ],
+        "label": "third-party pair"
+      },
+      {
+        "address": "CC47HAL6FXYPVBQ6LIHKDZFVYS7XJW3N6TGRAZJSXOB2URUDTOY555UA",
+        "tokens": [
+          "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+          "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7"
+        ],
+        "label": "Etesia-seeded pair"
+      },
+      {
+        "address": "CAFMOVOMZ2ODRTTWUTFIUI63GAKQT3CTXWJ6PE5UT75IUCJVLHSHRSND",
+        "tokens": [
+          "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+          "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN"
+        ],
+        "label": "Etesia-seeded pair"
+      }
+    ]
+  },
+  "reflector": [
+    {
+      "contract": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+      "base": {
+        "Other": "USD"
+      },
+      "decimals": 14,
+      "resolution": 300,
+      "role": "external feed, read by the Blend oracle"
+    },
+    {
+      "contract": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+      "asset": {
+        "Stellar": "CDJF2JQINO7WRFXB2AAHLONFDPPI4M3W2UM5THGQQ7JMJDIEJYC4CMPG"
+      },
+      "base": {
+        "Stellar": "CA2E53VHFZ6YSWQIEIPBXJQGT6VW3VKWWZO555XKRQXYJ63GEBJJGHY7"
+      },
+      "decimals": 14,
+      "resolution": 300,
+      "role": "Stellar-assets feed, the stand-in's price"
+    }
+  ],
+  "code": [
+    {
+      "address": "CCYUQMEPMAOB46XCE635LFCR62LAHAUAW2ZD45HCNF53DL3TD6FZPO75",
+      "role": "Blend oracle-aggregator",
+      "code_hash": "41df04894bf2d8291492326f7a6ab9c90a90cc9828e31990ce8aeeab42680bfd",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "blend_oracle_41df0489.wasm"
+    },
+    {
+      "address": "CCTJ367X7PEXFT6OPKMZNY6H3FSTX264KZCK74TEF6VMUPZOBKDYNBP3",
+      "role": "Blend backstop token (Comet)",
+      "code_hash": "d735c3395f59510172cf5cf838823a1389b97cfec6bf24e580e9bd77d2b3e687",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "comet_pool_d735c339.wasm"
+    },
+    {
+      "address": "CDR2NCOG3JDG3HQBK4UUQITOTG4VW2ODZ5MAUNYGXVB6L7QYDH5OV7IZ",
+      "role": "Blend backstop",
+      "code_hash": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "blend_backstop_c1f4502a.wasm"
+    },
+    {
+      "address": "CDECGK6VFWFMX6PM5W2R2JPYXUXWGCLCQKHFD2DX7TTRDB5U52D4EX6M",
+      "role": "Blend pool factory",
+      "code_hash": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "blend_pool_factory_31328050.wasm"
+    },
+    {
+      "address": "CDWFAZ3ATRBZJ6XUPYTQDIJQH5GNKTURFDZCDF6YYTZYJVOCTNXXBBTZ",
+      "role": "Blend pool",
+      "code_hash": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "blend_pool_a41fc53d.wasm"
+    },
+    {
+      "address": "CCRVMFYFWL4P62SIZ5XJEOMN24GWC2PMLOYBZSDO2HIMPXY4JTLUZVCL",
+      "role": "Soroswap aggregator v3 copy",
+      "code_hash": "72138d720c2d89831906a5f6e88dcf832abda02125fa32e9f0ebf1714041901f",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "soroswap_aggregator_v3_72138d72.wasm"
+    },
+    {
+      "address": "CBE32GUTQH657PTGU2ILOCY44QCOYTKKVMFW5TWFPTBZYSIMTZVUV5TH",
+      "role": "Tranche 2 aggregator copy",
+      "code_hash": "437653282e9c93b0b4d736d8fde01bf002adefb61bfb75917e609f5336ee3190",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": "soroswap_aggregator_v3.wasm"
+    },
+    {
+      "address": "CA7UPKMHJVCGCTZQH3T5WCJX5XGESXLXAALUOL7XXUHUC3LU4VEFWLX4",
+      "role": "tBLND SAC",
+      "code_hash": "stellar-asset",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": null
+    },
+    {
+      "address": "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN",
+      "role": "tAQUA SAC",
+      "code_hash": "stellar-asset",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": null
+    },
+    {
+      "address": "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7",
+      "role": "tRESERVE SAC",
+      "code_hash": "stellar-asset",
+      "ledger": 6168236,
+      "deployed_by": "Etesia",
+      "etesia_made": true,
+      "pinned_file": null
+    },
+    {
+      "address": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "role": "USDC SAC",
+      "code_hash": "stellar-asset",
+      "ledger": 6168236,
+      "deployed_by": "Blend",
+      "etesia_made": false,
+      "pinned_file": null
+    },
+    {
+      "address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "role": "XLM SAC",
+      "code_hash": "stellar-asset",
+      "ledger": 6168236,
+      "deployed_by": null,
+      "etesia_made": false,
+      "pinned_file": null
+    },
+    {
+      "address": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+      "role": "Soroswap router",
+      "code_hash": "4b95bbf9caec2c6e00c786f53c5f392c2fcdb8435ac0a862ab5e0645eb65824c",
+      "ledger": 6168236,
+      "deployed_by": "Soroswap",
+      "etesia_made": false,
+      "pinned_file": null,
+      "equals_mainnet_pin": false
+    },
+    {
+      "address": "CDP3HMUH6SMS3S7NPGNDJLULCOXXEPSHY4JKUKMBNQMATHDHWXRRJTBY",
+      "role": "Soroswap factory",
+      "code_hash": "86285a9234d3f0d687eaf88efe8d5d72172b38c9a86624c9934c0cbf2aff2993",
+      "ledger": 6168236,
+      "deployed_by": "Soroswap",
+      "etesia_made": false,
+      "pinned_file": null,
+      "equals_mainnet_pin": false
+    },
+    {
+      "address": "CBR76WMT6J733CCVBP23M2EL5QGP5HXLPEFNFZGZ7IB6QHOJAHP7YM3V",
+      "role": "Soroswap pair",
+      "code_hash": "8447525edd62f72ffaf52136358034657ea0511a8fec1cd0ebde649f86cca464",
+      "ledger": 6168236,
+      "deployed_by": "Soroswap",
+      "etesia_made": false,
+      "pinned_file": null,
+      "equals_mainnet_pin": false
+    },
+    {
+      "address": "CC47HAL6FXYPVBQ6LIHKDZFVYS7XJW3N6TGRAZJSXOB2URUDTOY555UA",
+      "role": "Soroswap pair",
+      "code_hash": "8447525edd62f72ffaf52136358034657ea0511a8fec1cd0ebde649f86cca464",
+      "ledger": 6168236,
+      "deployed_by": "Soroswap",
+      "etesia_made": false,
+      "pinned_file": null,
+      "equals_mainnet_pin": false
+    },
+    {
+      "address": "CAFMOVOMZ2ODRTTWUTFIUI63GAKQT3CTXWJ6PE5UT75IUCJVLHSHRSND",
+      "role": "Soroswap pair",
+      "code_hash": "8447525edd62f72ffaf52136358034657ea0511a8fec1cd0ebde649f86cca464",
+      "ledger": 6168236,
+      "deployed_by": "Soroswap",
+      "etesia_made": false,
+      "pinned_file": null,
+      "equals_mainnet_pin": false
+    },
+    {
+      "address": "CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD",
+      "role": "Aquarius router",
+      "code_hash": "d60eac1cfc21f1172a6151341c201b7ba56741387ab2eebc222149672d029cc0",
+      "ledger": 6168236,
+      "deployed_by": "Aquarius",
+      "etesia_made": false,
+      "pinned_file": null,
+      "equals_mainnet_pin": false
+    },
+    {
+      "address": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+      "role": "Reflector feed",
+      "code_hash": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+      "ledger": 6168236,
+      "deployed_by": "Reflector",
+      "etesia_made": false,
+      "pinned_file": "reflector_mainnet_25fc3060.wasm",
+      "equals_mainnet_pin": true
+    },
+    {
+      "address": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+      "role": "Reflector feed",
+      "code_hash": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+      "ledger": 6168237,
+      "deployed_by": "Reflector",
+      "etesia_made": false,
+      "pinned_file": "reflector_mainnet_25fc3060.wasm",
+      "equals_mainnet_pin": true
+    }
+  ],
+  "proof": {
+    "borrow": {
+      "hash": "4a7fdbe5042c26a2f80e1c10e4c43c7348b04a5233aa3b1e5c371e1eb678eed9",
+      "ledger": 6168227,
+      "created_at": "2026-12-10T01:06:25+00:00"
+    },
+    "swap_check": {
+      "hash": "d02dbbbbac1036b4e86f4fa9eca0e98352ad0e60ba1238f17c3f4d1c4c8180c6",
+      "ledger": 6168230,
+      "created_at": "2026-12-10T01:06:40+00:00"
+    },
+    "oracle_proof": {
+      "oracle": "CCYUQMEPMAOB46XCE635LFCR62LAHAUAW2ZD45HCNF53DL3TD6FZPO75",
+      "reads": {
+        "base": {
+          "Other": "USD"
+        },
+        "decimals": 7,
+        "max_age": 900,
+        "oracles": [
+          {
+            "address": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+            "decimals": 14,
+            "index": 0,
+            "resolution": 300
+          }
+        ],
+        "asset_configs": {
+          "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU": {
+            "asset": {
+              "Other": "USDC"
+            },
+            "max_dev": 20,
+            "oracle_index": 0
+          },
+          "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC": {
+            "asset": {
+              "Other": "XLM"
+            },
+            "max_dev": 60,
+            "oracle_index": 0
+          }
+        }
+      },
+      "prices": {
+        "XLM": {
+          "oracle": {
+            "price": "1219274",
+            "timestamp": 1796864400
+          },
+          "feed": {
+            "price": "12192742339984",
+            "timestamp": 1796864400
+          },
+          "age": 100
+        },
+        "USDC": {
+          "oracle": {
+            "price": "10001500",
+            "timestamp": 1796864400
+          },
+          "feed": {
+            "price": "100015002250337",
+            "timestamp": 1796864400
+          },
+          "age": 100
+        }
+      },
+      "ledger": 6168170,
+      "close_time": 1796864500
+    }
+  },
+  "transactions": {
+    "trust_admin_tblnd": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "1ae02bc5122a1876d7e8de8db96296ba6ca13c909c6166156085e4515ea0d6e3",
+          "ledger": 6168152,
+          "created_at": "2026-12-10T01:00:10+00:00"
+        }
+      ]
+    },
+    "trust_treasury_taqua": {
+      "signer": "etesia-v3-treasury",
+      "transactions": [
+        {
+          "hash": "8df8740f011f023b2c8478b3d31b7c938a43988f5cce942569616070d2cee9cc",
+          "ledger": 6168153,
+          "created_at": "2026-12-10T01:00:15+00:00"
+        }
+      ]
+    },
+    "trust_borrower_usdc": {
+      "signer": "etesia-t3-borrower",
+      "transactions": [
+        {
+          "hash": "2c028abbe7ac059870e47a12ab3c8b3a57c9225a1814951798046681323e3a13",
+          "ledger": 6168154,
+          "created_at": "2026-12-10T01:00:20+00:00"
+        }
+      ]
+    },
+    "sac_tBLND": {
+      "signer": "etesia-realign",
+      "transactions": [
+        {
+          "hash": "ab060cc70ac8aa949760e67171b16fc998f7e3e9271ff8ed0e85f79e44dff207",
+          "ledger": 6168155,
+          "created_at": "2026-12-10T01:00:25+00:00"
+        }
+      ]
+    },
+    "sac_tAQUA": {
+      "signer": "etesia-realign",
+      "transactions": [
+        {
+          "hash": "5d93df23996662f9f591134a8ddd9e28f26adf0082bd435fe257bff9a8a8d007",
+          "ledger": 6168156,
+          "created_at": "2026-12-10T01:00:30+00:00"
+        }
+      ]
+    },
+    "pay_admin_tblnd": {
+      "signer": "etesia-realign",
+      "transactions": [
+        {
+          "hash": "237415fbcf50c6ebc15f4699d279b22b23c149b4df01843e55ab4d47d81cd82f",
+          "ledger": 6168157,
+          "created_at": "2026-12-10T01:00:35+00:00"
+        }
+      ]
+    },
+    "pay_admin_usdc": {
+      "signer": "etesia-realign",
+      "transactions": [
+        {
+          "hash": "33dd924790f6234177477e529c6a44f3845c8718c4c622ab79950f72a3e2b28b",
+          "ledger": 6168158,
+          "created_at": "2026-12-10T01:00:40+00:00"
+        }
+      ]
+    },
+    "pay_borrower_usdc": {
+      "signer": "etesia-realign",
+      "transactions": [
+        {
+          "hash": "714f03b785f80488deafc045922733e42b6705a5b74181493c4675b6b3c8efa8",
+          "ledger": 6168159,
+          "created_at": "2026-12-10T01:00:45+00:00"
+        }
+      ]
+    },
+    "pay_lender_xlm": {
+      "signer": "etesia-liquidity",
+      "transactions": [
+        {
+          "hash": "b2ccade68dee8547d37f0bf6efd55b3b171d36a3207cb0cf1f4d4b57c460983c",
+          "ledger": 6168160,
+          "created_at": "2026-12-10T01:00:50+00:00"
+        }
+      ]
+    },
+    "oracle_deploy": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "0f03b22b2649a88ff8fca4a6fbe0342f4aa6655e51e9de2cdb402868b63db3a8",
+          "ledger": 6168163,
+          "created_at": "2026-12-10T01:01:05+00:00"
+        }
+      ]
+    },
+    "oracle_add_oracle": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "407f81cfe1c71229922a97a688654b368447f5204355f41856cd2586eeb27191",
+          "ledger": 6168165,
+          "created_at": "2026-12-10T01:01:15+00:00"
+        }
+      ]
+    },
+    "oracle_asset_XLM": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "c8ab47daa2416040326e835bed863ded13126d3fd792480d4d43e6936c69ac0f",
+          "ledger": 6168166,
+          "created_at": "2026-12-10T01:01:20+00:00"
+        }
+      ]
+    },
+    "oracle_asset_USDC": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "31051e54effb7e06f1946b435c0071a191a0e5ea9d9df2a1071d22d6a5325509",
+          "ledger": 6168168,
+          "created_at": "2026-12-10T01:01:30+00:00"
+        }
+      ]
+    },
+    "comet_deploy": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "a823dbc7a2b3f2143ef7c17f1c2039c6f17b513289259a6ce9fb1fbbc4a0ad48",
+          "ledger": 6168189,
+          "created_at": "2026-12-10T01:03:15+00:00"
+        }
+      ]
+    },
+    "comet_init": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "401c6466f4957fa35fb2e41f2a44ce6ace8cfeaabefdc94fd0c063b0afad12b7",
+          "ledger": 6168190,
+          "created_at": "2026-12-10T01:03:20+00:00"
+        }
+      ]
+    },
+    "backstop_deploy": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "a14a4895bc914b97bcee71db6b388ad020ef9f86b9dda291412c2e92e58b4f28",
+          "ledger": 6168192,
+          "created_at": "2026-12-10T01:03:30+00:00"
+        }
+      ]
+    },
+    "factory_deploy": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "ac501ce84b277f5f73ca4d8382a27ef4450987a82d65a4017364f45eae544852",
+          "ledger": 6168194,
+          "created_at": "2026-12-10T01:03:40+00:00"
+        }
+      ]
+    },
+    "pool_deploy": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "a56aaaa92512ffc1a7bef16c8b06410f945900437d6e785787cf962c0cc4758e",
+          "ledger": 6168196,
+          "created_at": "2026-12-10T01:03:50+00:00"
+        }
+      ]
+    },
+    "reserve_queue_XLM": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "3285f26412dc2a5c4c009591a178830a96f314bb73c367d840cf21e3d2a687d7",
+          "ledger": 6168198,
+          "created_at": "2026-12-10T01:04:00+00:00"
+        }
+      ]
+    },
+    "reserve_set_XLM": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "0d07219781c2c51607e7c538a6c546c486700fbf6e23119a1277c911bcfc9bda",
+          "ledger": 6168199,
+          "created_at": "2026-12-10T01:04:05+00:00"
+        }
+      ]
+    },
+    "reserve_queue_USDC": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "9d504fd37dcbc2bae2b97d328b7cc7b37b0080f38d1807237784e1a10f2d6f73",
+          "ledger": 6168200,
+          "created_at": "2026-12-10T01:04:10+00:00"
+        }
+      ]
+    },
+    "reserve_set_USDC": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "4b56a90fba497f4fc3e4c88f27d74b9382deffe897f4c9c33f95eed183402016",
+          "ledger": 6168202,
+          "created_at": "2026-12-10T01:04:20+00:00"
+        }
+      ]
+    },
+    "backstop_deposit": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "c52f3c9a6fe076c39b31b68e815c7565426837aff66f260f3e3b78ee3a19443c",
+          "ledger": 6168204,
+          "created_at": "2026-12-10T01:04:30+00:00"
+        }
+      ]
+    },
+    "pool_status": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "2e1246897f85abea6099c528378cae78c8b26b9d31cefab0e3fe1d43fc778733",
+          "ledger": 6168206,
+          "created_at": "2026-12-10T01:04:40+00:00"
+        }
+      ]
+    },
+    "lend": {
+      "signer": "etesia-t3-lender",
+      "transactions": [
+        {
+          "hash": "0a24cf5fddc5a8f7125a46cde8c558146cf1529e8db20dcc4a5f13da6100dccc",
+          "ledger": 6168213,
+          "created_at": "2026-12-10T01:05:15+00:00"
+        }
+      ]
+    },
+    "aggregator_deploy": {
+      "signer": "etesia-admin",
+      "transactions": [
+        {
+          "hash": "f363d24cb8b33c054dfb2854c693fba6e9da75244601d37df4d3b1538f6ee1c0",
+          "ledger": 6168215,
+          "created_at": "2026-12-10T01:05:25+00:00"
+        }
+      ]
+    },
+    "pair_add": {
+      "signer": "etesia-realign",
+      "transactions": [
+        {
+          "hash": "6b8e5803a0e29bb6073dfe0e46945d41cf29a0f1160fd44ec2938e76a8b5594a",
+          "ledger": 6168220,
+          "created_at": "2026-12-10T01:05:50+00:00"
+        }
+      ]
+    },
+    "borrow": {
+      "signer": "etesia-t3-borrower",
+      "transactions": [
+        {
+          "hash": "4a7fdbe5042c26a2f80e1c10e4c43c7348b04a5233aa3b1e5c371e1eb678eed9",
+          "ledger": 6168227,
+          "created_at": "2026-12-10T01:06:25+00:00"
+        }
+      ]
+    },
+    "swap_check": {
+      "signer": "etesia-t3-borrower",
+      "transactions": [
+        {
+          "hash": "d02dbbbbac1036b4e86f4fa9eca0e98352ad0e60ba1238f17c3f4d1c4c8180c6",
+          "ledger": 6168230,
+          "created_at": "2026-12-10T01:06:40+00:00"
+        }
+      ]
+    }
+  }
+}
