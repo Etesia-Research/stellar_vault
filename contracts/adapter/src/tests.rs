@@ -1,7 +1,7 @@
 extern crate std;
 use super::*;
 use etesia_vault::{
-    testutils::{Fixture, VAULT_WASM, VAULT_WASM_2},
+    testutils::{Fixture, VAULT_WASM, VAULT_WASM_3},
     types::{SEED_ASSETS, YEAR},
 };
 use soroban_sdk::{
@@ -196,7 +196,7 @@ fn the_adapter_works_across_a_vault_upgrade() {
     c.deposit(&amount, &f.user);
     let before = c.balance(&f.user);
     let config = f.client().config();
-    let hash = e.deployer().upload_contract_wasm(VAULT_WASM_2);
+    let hash = e.deployer().upload_contract_wasm(VAULT_WASM_3);
     f.auth(&f.admin, "upgrade", (hash.clone(),).into_val(e));
     f.client().upgrade(&hash);
     e.mock_all_auths();
@@ -208,7 +208,7 @@ fn the_adapter_works_across_a_vault_upgrade() {
     );
     f.auth(&f.admin, "migrate", (config.clone(),).into_val(e));
     f.client().migrate(&config);
-    assert_eq!(f.client().schema_version(), 2);
+    assert_eq!(f.client().schema_version(), 3);
     e.mock_all_auths();
     assert_eq!(c.balance(&f.user), before);
     c.deposit(&amount, &f.user);

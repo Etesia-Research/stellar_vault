@@ -29,8 +29,9 @@ pub struct Allowance {
 pub fn config(e: &Env) -> Config {
     e.storage().instance().get(&Key::Config).unwrap()
 }
-/// The admin, read from the stored `Config` by its field name and not by decoding the whole value, so that `upgrade`
-/// and `migrate` find it on an earlier and on a later shape of `Config`. Every release keeps the field `admin`.
+/// The admin, read from the stored `Config` by its field name and not by decoding the whole value, so that `upgrade`,
+/// `migrate` and `authority` find it on an earlier and on a later shape of `Config`. Every release keeps the field
+/// `admin`.
 #[inline(never)]
 pub fn admin(e: &Env) -> Address {
     let c: Map<Symbol, Val> = e.storage().instance().get(&Key::Config).unwrap();

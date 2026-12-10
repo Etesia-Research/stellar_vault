@@ -1,32 +1,57 @@
 extern crate std;
 use crate::{
-    configure_tests::{call, calls},
+    configure_tests::{aqua_pool, call, calls, without},
     storage::Key,
     testutils::{
-        refused, wasm_functions, wasm_imports, Fixture, VAULT_WASM, VAULT_WASM_2, VAULT_WASM_3,
-        VAULT_WASM_FIELD,
+        refused, wasm_functions, wasm_imports, Fixture, VAULT_WASM, VAULT_WASM_1, VAULT_WASM_3,
+        VAULT_WASM_4,
     },
     types::*,
 };
 use soroban_sdk::{
-    symbol_short,
+    contracttype, symbol_short,
     testutils::{
         storage::{Instance as _, Persistent as _},
-        Events as _,
+        Address as _, Events as _,
     },
     token::TokenClient,
     vec,
     xdr::{ContractEventBody, ContractEventType, ScAddress, ScVal, ScVec},
-    BytesN, Executable, IntoVal, Map, Symbol, TryFromVal, Val, Vec,
+    Address, BytesN, Executable, FromVal, IntoVal, Map, Symbol, TryFromVal, Val, Vec,
 };
 
-/// The three builds; build `k` is `BUILDS[k - 1]` and stores schema `k`.
-const BUILDS: [&[u8]; 3] = [VAULT_WASM, VAULT_WASM_2, VAULT_WASM_3];
-/// The functions that run whatever the stored schema.
-const UNGATED: [&str; 4] = ["upgrade", "migrate", "schema_version", "locked"];
+/// The four builds; build `k` is `BUILDS[k - 1]` and stores schema `k`. Build 1 is the previous release, built from
+/// its source; build 2 is this release; builds 3 and 4 are this release's code at a later schema.
+const BUILDS: [&[u8]; 4] = [VAULT_WASM_1, VAULT_WASM, VAULT_WASM_3, VAULT_WASM_4];
+/// The functions of this release that run whatever the stored schema.
+const UNGATED: [&str; 5] = [
+    "upgrade",
+    "migrate",
+    "schema_version",
+    "locked",
+    "authority",
+];
 
-/// The three builds uploaded: `hashes(f)[k - 1]` is build `k`.
-fn hashes(f: &Fixture) -> [BytesN<32>; 3] {
+/// Schema 1's target (target v1), as the previous release's `publish_target` takes it and its `target` returns it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TargetV1 {
+    pub network: BytesN<32>,
+    pub vault: Address,
+    pub epoch: u64,
+    pub expiry: u64,
+    pub model: BytesN<32>,
+    pub dataset: BytesN<32>,
+    pub holdings: BytesN<32>,
+    pub assets: Vec<Address>,
+    pub weights: Vec<u32>,
+    pub yield_bps: u32,
+    pub equity: i128,
+    pub supply: i128,
+}
+
+/// The four builds uploaded: `hashes(f)[k - 1]` is build `k`.
+fn hashes(f: &Fixture) -> [BytesN<32>; 4] {
     BUILDS.map(|w| f.e.deployer().upload_contract_wasm(w))
 }
 fn upgrade(f: &Fixture, hash: &BytesN<32>) -> Result<(), soroban_sdk::Error> {
@@ -60,7 +85,7 @@ fn migrate_events(
 ) -> [(Vec<Val>, Val); 2] {
     [
         (
-            (symbol_short!("configure"), 1u32).into_val(&f.e),
+            (symbol_short!("configure"), 2u32).into_val(&f.e),
             (version, config.clone()).into_val(&f.e),
         ),
         (
@@ -74,7 +99,7 @@ fn migrated(mut v: Views, n: u32) -> Views {
     v.1.version += n;
     v
 }
-/// A vault registered from build 1 with state in every stored shape: a user balance, an allowance, a published
+/// A vault registered from build 2 with state in every stored shape: a user balance, an allowance, a published
 /// target, an executed plan (nonce 1), a pending change and settled fees (a recipient balance).
 fn stocked() -> Fixture {
     let f = Fixture::from_wasm(VAULT_WASM, false, false);
@@ -129,13 +154,13 @@ fn views(f: &Fixture) -> Views {
         c.total_assets(),
     )
 }
-/// A vault registered from build 1 and brought to build `k` by an `upgrade` and a `migrate` per step, with the three
-/// builds uploaded.
-fn at_build(k: usize) -> (Fixture, [BytesN<32>; 3]) {
-    let f = Fixture::from_wasm(VAULT_WASM, false, false);
+/// A vault registered from build 1 or 2, and brought from build 2 to build `k` by an `upgrade` and a `migrate` per
+/// step, with the four builds uploaded.
+fn at_build(k: usize) -> (Fixture, [BytesN<32>; 4]) {
+    let f = Fixture::from_wasm(BUILDS[k.min(2) - 1], false, false);
     let hashes = hashes(&f);
-    let config = f.client().config();
-    for hash in &hashes[1..k] {
+    for hash in hashes.get(2..k).unwrap_or_default() {
+        let config = f.client().config();
         assert_eq!(upgrade(&f, hash), Ok(()));
         assert_eq!(migrate(&f, &config), Ok(()));
     }
@@ -167,7 +192,7 @@ fn every(
 }
 
 #[test]
-fn the_three_builds_are_schema_1_2_and_3() {
+fn the_four_builds_are_schema_1_2_3_and_4() {
     for (k, wasm) in BUILDS.iter().enumerate() {
         let f = Fixture::from_wasm(wasm, false, false);
         assert_eq!(f.client().schema_version(), k as u32 + 1);
@@ -179,24 +204,24 @@ fn the_sdk_update_call_replaces_the_executable_keeps_storage_and_does_not_run_th
 ) {
     let f = stocked();
     let (e, c) = (&f.e, f.client());
-    let [one, two, _] = hashes(&f);
-    assert_eq!(f.vault.executable(), Some(Executable::Wasm(one.clone())));
+    let [_, two, three, _] = hashes(&f);
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(two.clone())));
     let (instance_before, persistent_before) = (instance(&f), persistent(&f));
     let usdc = TokenClient::new(e, &f.usdc);
     let cash = usdc.balance(&f.vault);
 
-    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(upgrade(&f, &three), Ok(()));
     // Read before the next call: each top-level call clears the recorded auths and events.
     assert_eq!(
         e.auths(),
-        f.authorized(&f.admin, "upgrade", (two.clone(),).into_val(e))
+        f.authorized(&f.admin, "upgrade", (three.clone(),).into_val(e))
     );
     // The `upgrade` event is the only contract event: no `init`, and no seed transfer.
     vault_events(
         &f,
         &[(
             (symbol_short!("upgrade"), 1u32).into_val(e),
-            two.clone().into_val(e),
+            three.clone().into_val(e),
         )],
     );
     assert_eq!(e.events().all().events().len(), 1);
@@ -207,7 +232,12 @@ fn the_sdk_update_call_replaces_the_executable_keeps_storage_and_does_not_run_th
         panic!()
     };
     let wasm = |h: &BytesN<32>| (Symbol::new(e, "Wasm"), h.clone());
-    let topics: Val = (Symbol::new(e, "executable_update"), wasm(&one), wasm(&two)).into_val(e);
+    let topics: Val = (
+        Symbol::new(e, "executable_update"),
+        wasm(&two),
+        wasm(&three),
+    )
+        .into_val(e);
     let system: std::vec::Vec<_> = e
         .host()
         .get_events()
@@ -235,7 +265,7 @@ fn the_sdk_update_call_replaces_the_executable_keeps_storage_and_does_not_run_th
         )]
     );
 
-    assert_eq!(f.vault.executable(), Some(Executable::Wasm(two)));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(three)));
     assert_eq!(instance(&f), instance_before);
     assert_eq!(
         e.as_contract(&f.vault, || e
@@ -253,26 +283,26 @@ fn the_sdk_update_call_replaces_the_executable_keeps_storage_and_does_not_run_th
         assert!(persistent_before.contains_key(k.into_val(e)));
     }
     assert_eq!(usdc.balance(&f.vault), cash);
-    assert_eq!(c.schema_version(), 1);
-    // Build 2's code answers: it refuses a stored schema 1.
+    assert_eq!(c.schema_version(), 2);
+    // Build 3's code answers: it refuses a stored schema 2.
     assert_eq!(c.try_total_supply(), Err(Ok(Error::Schema.into())));
 }
 
 #[test]
-fn storage_written_by_the_previous_build_decodes_and_is_equal_after_upgrade_and_migration() {
+fn storage_written_by_a_build_of_the_same_shape_decodes_and_is_equal_after_upgrade_and_migration() {
     let f = stocked();
     let (e, c) = (&f.e, f.client());
-    let [_, two, _] = hashes(&f);
+    let [_, _, three, _] = hashes(&f);
     let before = views(&f);
     let config = before.0.clone();
-    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(upgrade(&f, &three), Ok(()));
     assert_eq!(migrate(&f, &config), Ok(()));
     assert_eq!(
         e.auths(),
         f.authorized(&f.admin, "migrate", (config.clone(),).into_val(e))
     );
-    vault_events(&f, &migrate_events(&f, 1, 2, before.1.version + 1, &config));
-    assert_eq!(c.schema_version(), 2);
+    vault_events(&f, &migrate_events(&f, 2, 3, before.1.version + 1, &config));
+    assert_eq!(c.schema_version(), 3);
     assert_eq!(views(&f), migrated(before.clone(), 1));
 
     // The timelock matures; a new target, an execute, a deposit, a withdraw and the pending change all run.
@@ -303,7 +333,7 @@ fn storage_written_by_the_previous_build_decodes_and_is_equal_after_upgrade_and_
 
 #[test]
 fn no_entry_point_runs_between_an_upgrade_and_its_migration() {
-    let (f, [_, two, _]) = at_build(1);
+    let (f, [_, _, three, _]) = at_build(2);
     let (e, c, u) = (&f.e, f.client(), &f.user);
     f.deposit(SEED_ASSETS);
     let mut plan = f.plan(
@@ -324,7 +354,7 @@ fn no_entry_point_runs_between_an_upgrade_and_its_migration() {
         ("configure", (config.clone(),).into_val(e)),
         ("lock", ().into_val(e)),
     ];
-    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(upgrade(&f, &three), Ok(()));
     e.mock_all_auths();
     for (name, args) in &calls {
         assert_eq!(
@@ -336,7 +366,7 @@ fn no_entry_point_runs_between_an_upgrade_and_its_migration() {
     let args: Vec<Val> = (config.clone(),).into_val(e);
     f.auth(&f.user, "migrate", args.clone());
     refused(&f.e, call(&f, "migrate", args), &f.admin);
-    assert_eq!(c.schema_version(), 1);
+    assert_eq!(c.schema_version(), 2);
     assert_eq!(migrate(&f, &config), Ok(()));
     e.mock_all_auths();
     for (name, args) in &calls {
@@ -347,12 +377,12 @@ fn no_entry_point_runs_between_an_upgrade_and_its_migration() {
 
 #[test]
 fn a_second_migration_is_a_no_op() {
-    let (f, [_, two, _]) = at_build(1);
+    let (f, [_, _, three, _]) = at_build(2);
     let c = f.client();
     let config = c.config();
-    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(upgrade(&f, &three), Ok(()));
     assert_eq!(migrate(&f, &config), Ok(()));
-    vault_events(&f, &migrate_events(&f, 1, 2, 2, &config));
+    vault_events(&f, &migrate_events(&f, 2, 3, 2, &config));
     let after = instance(&f);
     let mut other = config.clone();
     other.max_slippage_bps = 10;
@@ -360,43 +390,299 @@ fn a_second_migration_is_a_no_op() {
     vault_events(&f, &[]);
     assert_eq!(instance(&f), after);
     assert_eq!(c.config(), config);
-    assert_eq!(c.schema_version(), 2);
+    assert_eq!(c.schema_version(), 3);
+}
+
+/// The stored `Config` as the map of its fields.
+fn stored_config(f: &Fixture) -> Map<Symbol, Val> {
+    f.e.as_contract(&f.vault, || {
+        f.e.storage().instance().get(&Key::Config).unwrap()
+    })
+}
+/// The two fields this release adds to `Config`.
+fn added(f: &Fixture) -> [Symbol; 2] {
+    [
+        Symbol::new(&f.e, "aqua_pools"),
+        Symbol::new(&f.e, "max_health_bps"),
+    ]
+}
+/// The stored `Config` with the two added fields set: what a migration from schema 1 sends.
+fn converted(
+    f: &Fixture,
+    aqua_pools: &Vec<(Vec<Address>, BytesN<32>)>,
+    max_health_bps: u32,
+) -> Config {
+    let [aqua, health] = added(f);
+    let mut m = stored_config(f);
+    m.set(aqua, aqua_pools.into_val(&f.e));
+    m.set(health, max_health_bps.into_val(&f.e));
+    Config::from_val(&f.e, m.as_val())
+}
+/// Target v1 as `Fixture::target(0)` builds it, on the previous release.
+fn target_v1(f: &Fixture) -> TargetV1 {
+    let (e, c) = (&f.e, f.client());
+    let mut weights = std::vec![
+        (f.usdc.clone(), 250u32),
+        (f.xlm.clone(), 250),
+        (f.reserve.clone(), 9500),
+        (f.risk.clone(), 0),
+    ];
+    weights.sort();
+    TargetV1 {
+        network: e.ledger().network_id(),
+        vault: f.vault.clone(),
+        epoch: 1,
+        expiry: e.ledger().timestamp() + 300,
+        model: BytesN::from_array(e, &[1; 32]),
+        dataset: BytesN::from_array(e, &[2; 32]),
+        holdings: c.holdings_hash(),
+        assets: Vec::from_iter(e, weights.iter().map(|(a, _)| a.clone())),
+        weights: Vec::from_iter(e, weights.iter().map(|(_, w)| *w)),
+        yield_bps: 0,
+        equity: c.total_assets(),
+        supply: c.state().supply,
+    }
+}
+/// `stocked()` on build 1, the previous release: its `Config` (built from the fixture's, whose two added fields it
+/// ignores) and its target are read through raw invocations, which the native client's types do not fit.
+fn previous() -> Fixture {
+    let f = Fixture::from_wasm(VAULT_WASM_1, false, false);
+    {
+        let (e, c) = (&f.e, f.client());
+        f.deposit(SEED_ASSETS);
+        f.advance(YEAR, 100);
+        f.auth(&f.executor, "collect_fees", ().into_val(e));
+        c.collect_fees();
+        let target = target_v1(&f);
+        let args: Vec<Val> = (target.clone(),).into_val(e);
+        f.auth(&f.executor, "publish_target", args.clone());
+        let plan = Plan {
+            target: e.invoke_contract(&f.vault, &Symbol::new(e, "publish_target"), args),
+            epoch: target.epoch,
+            nonce: c.state().nonce,
+            version: c.state().version,
+            deadline: target.expiry,
+            actions: vec![e, Action::Swap(f.swap(&f.usdc, &f.xlm, SEED_ASSETS / 40))],
+        };
+        f.auth(&f.executor, "execute", (plan.clone(),).into_val(e));
+        c.execute(&plan);
+        e.mock_all_auths();
+        c.approve(&f.user, &f.executor, &123, &999_999);
+        c.announce(&Change::Fees(Fees {
+            management_bps: 200,
+            performance_bps: 2000,
+            recipient: f.recipient.clone(),
+        }));
+        e.mock_auths(&[]);
+        assert_eq!(c.state().nonce, 1);
+        assert!(c.balance(&f.recipient) > 0);
+    }
+    // Schema 1's shape: twenty fields, neither added one.
+    let config = stored_config(&f);
+    assert_eq!(config.len(), 20);
+    for name in added(&f) {
+        assert!(!config.contains_key(name));
+    }
+    f
+}
+/// Every value the previous release's views read from stored state; `Config` and the target as it returns them.
+type PreviousViews = (
+    Map<Symbol, Val>,
+    State,
+    TargetV1,
+    Option<Pending>,
+    i128,
+    i128,
+    i128,
+    i128,
+    i128,
+);
+fn previous_views(f: &Fixture) -> PreviousViews {
+    let (e, c) = (&f.e, f.client());
+    (
+        e.invoke_contract(&f.vault, &Symbol::new(e, "config"), vec![e]),
+        c.state(),
+        e.invoke_contract(&f.vault, &Symbol::new(e, "target"), vec![e]),
+        c.pending_change(),
+        c.balance(&f.user),
+        c.balance(&f.recipient),
+        c.allowance(&f.user, &f.executor),
+        c.total_supply(),
+        c.total_assets(),
+    )
+}
+/// `upgrade` to `hash` reverts on the admin's missing authorization when a user authorizes it: the running code found
+/// the admin in the stored `Config`.
+fn upgrade_needs_the_admin(f: &Fixture, hash: &BytesN<32>) {
+    let args: Vec<Val> = (hash.clone(),).into_val(&f.e);
+    f.auth(&f.user, "upgrade", args.clone());
+    refused(&f.e, call(f, "upgrade", args), &f.admin);
 }
 
 #[test]
-fn three_builds_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
-    let f = stocked();
+fn storage_written_by_the_previous_release_decodes_after_upgrade_and_the_converting_migration() {
+    let f = previous();
+    let (e, c, u) = (&f.e, f.client(), &f.user);
+    let [_, two, _, _] = hashes(&f);
+    let before = previous_views(&f);
+    let (instance_before, persistent_before) = (instance(&f), persistent(&f));
+    for k in [
+        Key::Target,
+        Key::Pending,
+        Key::Balance(f.user.clone()),
+        Key::Balance(f.recipient.clone()),
+        Key::Allowance(f.user.clone(), f.executor.clone()),
+    ] {
+        let k = k.into_val(e);
+        assert!(instance_before.contains_key(k) || persistent_before.contains_key(k));
+    }
+    let aqua_pools = vec![e, aqua_pool(e)];
+    let config = converted(&f, &aqua_pools, 25_000);
+
+    // This release over schema 1 storage: the gated calls refuse, `authority` answers.
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    e.mock_all_auths();
+    for (name, args) in [
+        ("config", ().into_val(e)),
+        ("state", ().into_val(e)),
+        ("target", ().into_val(e)),
+        ("pending_change", ().into_val(e)),
+        ("balance", (u,).into_val(e)),
+        ("total_assets", ().into_val(e)),
+        ("deposit", (SEED_ASSETS, u, u, u).into_val(e)),
+        ("checkpoint_fees", ().into_val(e)),
+        ("configure", (config.clone(),).into_val(e)),
+        ("lock", ().into_val(e)),
+    ] {
+        assert_eq!(call(&f, name, args), Err(Error::Schema.into()), "{name}");
+    }
+    assert_eq!(c.authority(), f.admin);
+
+    assert_eq!(migrate(&f, &config), Ok(()));
+    assert_eq!(
+        e.auths(),
+        f.authorized(&f.admin, "migrate", (config.clone(),).into_val(e))
+    );
+    vault_events(&f, &migrate_events(&f, 1, 2, before.1.version + 1, &config));
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(persistent(&f), persistent_before);
+    // `Config`: every previous field equal, and exactly the two added ones with the migrated values.
+    let mut expected = before.0.clone();
+    let [aqua, health] = added(&f);
+    expected.set(aqua, aqua_pools.into_val(e));
+    expected.set(health, 25_000u32.into_val(e));
+    assert_eq!(stored_config(&f), expected);
+    assert_eq!(stored_config(&f).len(), 22);
+    // The target is removed; nothing else in the instance moves but `Config`, `State` and the schema.
+    let after = instance(&f);
+    assert!(!after.contains_key(Key::Target.into_val(e)));
+    let moved = [Key::Config, Key::State, Key::Schema];
+    assert_eq!(
+        without(&f, after, &moved),
+        without(&f, instance_before, &[&moved[..], &[Key::Target]].concat())
+    );
+
+    // The views decode.
+    assert_eq!(c.config(), config);
+    assert_eq!(
+        c.state(),
+        State {
+            version: before.1.version + 1,
+            ..before.1.clone()
+        }
+    );
+    assert_eq!(c.pending_change(), before.3);
+    assert_eq!(
+        (
+            c.balance(&f.user),
+            c.balance(&f.recipient),
+            c.allowance(&f.user, &f.executor),
+            c.total_supply(),
+            c.total_assets(),
+        ),
+        (before.4, before.5, before.6, before.7, before.8)
+    );
+    assert_eq!(c.holdings().len(), 4);
+    assert_eq!(c.max_withdraw(&f.user), c.preview_redeem(&before.4));
+    assert_eq!(c.authority(), f.admin);
+    assert_eq!(c.try_target(), Err(Ok(Error::Target.into())));
+
+    // `execute` reverts with `Target` until a target is published, one ledger after the last execute (the cooldown).
+    f.advance(0, 1);
+    let mut target = f.target(0);
+    target.epoch = 2;
+    let mut plan = Plan {
+        target: c.target_hash(&target),
+        epoch: 2,
+        nonce: 1,
+        version: before.1.version + 1,
+        deadline: target.expiry,
+        actions: vec![
+            e,
+            Action::Swap(f.swap(&f.usdc, &f.reserve, SEED_ASSETS / 40)),
+        ],
+    };
+    f.auth(&f.executor, "execute", (plan.clone(),).into_val(e));
+    assert_eq!(c.try_execute(&plan), Err(Ok(Error::Target.into())));
+    f.auth(&f.executor, "publish_target", (target.clone(),).into_val(e));
+    plan.target = c.publish_target(&target);
+    f.auth(&f.executor, "execute", (plan.clone(),).into_val(e));
+    c.execute(&plan);
+    assert_eq!(c.state().nonce, 2);
+    let shares = f.deposit(SEED_ASSETS);
+    assert_eq!(c.balance(&f.user), before.4 + shares);
+}
+
+#[test]
+fn three_releases_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
+    let f = previous();
     let (e, c) = (&f.e, f.client());
     let hashes = hashes(&f);
-    let before = views(&f);
-    let config = before.0.clone();
+    let before = previous_views(&f);
     let persistent_before = persistent(&f);
-    // A migration that changes no value writes the schema and the state version only.
-    let rest = |mut m: Map<Val, Val>| {
-        m.remove(Key::Schema.into_val(e));
-        m.remove(Key::State.into_val(e));
-        m
-    };
-    for k in [2, 3] {
-        let last = instance(&f);
-        assert_eq!(upgrade(&f, &hashes[k - 1]), Ok(()));
-        assert_eq!(
-            f.vault.executable(),
-            Some(Executable::Wasm(hashes[k - 1].clone()))
-        );
-        assert_eq!(c.schema_version(), k as u32 - 1);
-        assert_eq!(instance(&f), last);
-        assert_eq!(migrate(&f, &config), Ok(()));
-        let n = k as u32 - 1;
-        vault_events(
-            &f,
-            &migrate_events(&f, n, n + 1, before.1.version + n, &config),
-        );
-        assert_eq!(c.schema_version(), k as u32);
-        assert_eq!(rest(instance(&f)), rest(last));
-        assert_eq!(persistent(&f), persistent_before);
-        assert_eq!(views(&f), migrated(before.clone(), n));
-    }
+    let config = converted(&f, &vec![e, aqua_pool(e)], 25_000);
+
+    // 1 -> 2: the migration converts `Config` and removes the target.
+    let last = instance(&f);
+    assert_eq!(upgrade(&f, &hashes[1]), Ok(()));
+    assert_eq!(
+        f.vault.executable(),
+        Some(Executable::Wasm(hashes[1].clone()))
+    );
+    assert_eq!(c.schema_version(), 1);
+    assert_eq!(instance(&f), last);
+    assert_eq!(migrate(&f, &config), Ok(()));
+    vault_events(&f, &migrate_events(&f, 1, 2, before.1.version + 1, &config));
+    assert_eq!(c.schema_version(), 2);
+    let moved = [Key::Config, Key::State, Key::Schema];
+    assert_eq!(
+        without(&f, instance(&f), &moved),
+        without(&f, last, &[&moved[..], &[Key::Target]].concat())
+    );
+    assert_eq!(persistent(&f), persistent_before);
+    assert_eq!(c.config(), config);
+
+    // 2 -> 3: same shape. A target is published first, so that every view reads.
+    let mut target = f.target(0);
+    target.epoch = 2;
+    f.auth(&f.executor, "publish_target", (target.clone(),).into_val(e));
+    c.publish_target(&target);
+    let mid = views(&f);
+    let last = instance(&f);
+    assert_eq!(upgrade(&f, &hashes[2]), Ok(()));
+    assert_eq!(
+        f.vault.executable(),
+        Some(Executable::Wasm(hashes[2].clone()))
+    );
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(instance(&f), last);
+    assert_eq!(migrate(&f, &config), Ok(()));
+    vault_events(&f, &migrate_events(&f, 2, 3, mid.1.version + 1, &config));
+    assert_eq!(c.schema_version(), 3);
+    let moved = [Key::State, Key::Schema];
+    assert_eq!(without(&f, instance(&f), &moved), without(&f, last, &moved));
+    assert_eq!(persistent(&f), persistent_before);
+    assert_eq!(views(&f), migrated(mid, 1));
 
     let spec = wasm_functions(VAULT_WASM);
     for wasm in BUILDS {
@@ -418,7 +704,7 @@ fn three_builds_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
         f.auth(&f.admin, "lock", ().into_val(&f.e));
         f.client().lock();
         assert!(f.client().locked());
-        assert_eq!(upgrade(&f, &hashes[k % 3]), Err(Error::Locked.into()));
+        assert_eq!(upgrade(&f, &hashes[k]), Err(Error::Locked.into()));
     }
 }
 
@@ -426,115 +712,136 @@ fn three_builds_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
 fn an_upgrade_without_its_migration_is_rolled_back_by_a_second_upgrade() {
     let zero = |f: &Fixture| BytesN::from_array(&f.e, &[0; 32]);
 
-    // 1 -> 2 with no migration -> 1.
-    let (f, [one, two, _]) = at_build(1);
-    let table = calls(&f, &zero(&f), &one);
-    assert_eq!(upgrade(&f, &two), Ok(()));
-    assert_eq!(f.client().try_total_supply(), Err(Ok(Error::Schema.into())));
-    assert_eq!(upgrade(&f, &one), Ok(()));
-    assert_eq!(f.vault.executable(), Some(Executable::Wasm(one)));
-    assert_eq!(f.client().schema_version(), 1);
-    for (name, r) in every(&f, &table, &UNGATED) {
-        assert_ne!(r, Err(Error::Schema.into()), "{name}");
-    }
-
-    // 1 -> 2 -> migrate -> 1: the stored schema is ahead of the code, and only `upgrade` (and the two ungated
-    // views) run.
-    let (f, [one, two, _]) = at_build(2);
+    // 2 -> 3 with no migration -> 2.
+    let (f, [_, two, three, _]) = at_build(2);
     let table = calls(&f, &zero(&f), &two);
-    assert_eq!(upgrade(&f, &one), Ok(()));
-    assert_eq!(f.client().schema_version(), 2);
-    assert!(!f.client().locked());
-    for (name, r) in every(&f, &table, &["upgrade", "schema_version", "locked"]) {
-        assert_eq!(r, Err(Error::Schema.into()), "{name}");
-    }
+    assert_eq!(upgrade(&f, &three), Ok(()));
+    assert_eq!(f.client().try_total_supply(), Err(Ok(Error::Schema.into())));
     assert_eq!(upgrade(&f, &two), Ok(()));
     assert_eq!(f.vault.executable(), Some(Executable::Wasm(two)));
+    assert_eq!(f.client().schema_version(), 2);
     for (name, r) in every(&f, &table, &UNGATED) {
         assert_ne!(r, Err(Error::Schema.into()), "{name}");
     }
-}
 
-/// The stored `Config` as the map of its fields.
-fn stored_config(f: &Fixture) -> Map<Symbol, Val> {
-    f.e.as_contract(&f.vault, || {
-        f.e.storage().instance().get(&Key::Config).unwrap()
-    })
-}
-/// `upgrade` to `hash` reverts on the admin's missing authorization when a user authorizes it: the running code found
-/// the admin in the stored `Config`.
-fn upgrade_needs_the_admin(f: &Fixture, hash: &BytesN<32>) {
-    let args: Vec<Val> = (hash.clone(),).into_val(&f.e);
-    f.auth(&f.user, "upgrade", args.clone());
-    refused(&f.e, call(f, "upgrade", args), &f.admin);
+    // 2 -> 3 -> migrate -> 2: the stored schema is ahead of the code, and only `upgrade` (and the three ungated
+    // views) run.
+    let (f, [_, two, three, _]) = at_build(3);
+    let table = calls(&f, &zero(&f), &three);
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(f.client().schema_version(), 3);
+    assert!(!f.client().locked());
+    assert_eq!(f.client().authority(), f.admin);
+    for (name, r) in every(
+        &f,
+        &table,
+        &["upgrade", "schema_version", "locked", "authority"],
+    ) {
+        assert_eq!(r, Err(Error::Schema.into()), "{name}");
+    }
+    assert_eq!(upgrade(&f, &three), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(three)));
+    for (name, r) in every(&f, &table, &UNGATED) {
+        assert_ne!(r, Err(Error::Schema.into()), "{name}");
+    }
 }
 
 #[test]
-fn a_build_with_one_more_config_field_upgrades_over_schema_1_storage_and_rolls_back_with_no_migration(
+fn the_release_over_schema_1_storage_refuses_a_users_upgrade_and_rolls_back_to_the_schema_1_build_with_no_migration(
 ) {
-    let f = stocked();
+    let f = previous();
     let c = f.client();
-    let [one, _, _] = hashes(&f);
-    let field = f.e.deployer().upload_contract_wasm(VAULT_WASM_FIELD);
-    let (before, storage) = (views(&f), instance(&f));
-    assert_eq!(stored_config(&f).len(), 20);
-    assert_eq!(upgrade(&f, &field), Ok(()));
-    assert_eq!(f.vault.executable(), Some(Executable::Wasm(field.clone())));
+    let [one, two, _, _] = hashes(&f);
+    let (before, storage) = (previous_views(&f), instance(&f));
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(two)));
     assert_eq!(c.try_total_supply(), Err(Ok(Error::Schema.into())));
-    // The later build's `upgrade` runs over schema 1's `Config`, which lacks its added field.
+    // This release's `upgrade` runs over schema 1's `Config`, which lacks its two added fields.
     upgrade_needs_the_admin(&f, &one);
     assert_eq!(upgrade(&f, &one), Ok(()));
     assert_eq!(f.vault.executable(), Some(Executable::Wasm(one)));
     assert_eq!(instance(&f), storage);
-    assert_eq!(views(&f), before);
+    assert_eq!(previous_views(&f), before);
 }
 
 #[test]
-fn the_schema_1_build_runs_upgrade_over_storage_that_a_build_with_one_more_config_field_migrated() {
-    let f = stocked();
+fn the_schema_1_build_runs_upgrade_over_storage_that_the_release_migrated() {
+    let f = previous();
     let (e, c) = (&f.e, f.client());
-    let [one, _, _] = hashes(&f);
-    let field = e.deployer().upload_contract_wasm(VAULT_WASM_FIELD);
-    let before = views(&f);
-    assert_eq!(upgrade(&f, &field), Ok(()));
-    // The later build's migration: schema 1's `Config` with the added field. The native client's `Config` has no
-    // such field, so the configuration goes and comes back as a map.
-    let name = Symbol::new(e, "max_health_bps");
-    let mut config = stored_config(&f);
-    assert!(!config.contains_key(name.clone()));
-    config.set(name, 20_000u32.into_val(e));
-    let args: Vec<Val> = (config.clone(),).into_val(e);
-    f.auth(&f.admin, "migrate", args.clone());
-    assert_eq!(call(&f, "migrate", args), Ok(()));
+    let [one, two, _, _] = hashes(&f);
+    let before = previous_views(&f);
+    let config = converted(&f, &vec![e, aqua_pool(e)], 25_000);
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(migrate(&f, &config), Ok(()));
     assert_eq!(c.schema_version(), 2);
-    assert_eq!(stored_config(&f), config);
-    assert_eq!(config.len(), 21);
-    let read: Map<Symbol, Val> = e.invoke_contract(&f.vault, &Symbol::new(e, "config"), vec![e]);
-    assert_eq!(read, config);
-    assert_eq!((c.total_supply(), c.total_assets()), (before.7, before.8));
+    assert_eq!(stored_config(&f).len(), 22);
+    assert_eq!(c.config(), config);
+    let table = calls(&f, &BytesN::from_array(e, &[0; 32]), &two);
 
-    // Back to the schema 1 build, with no migration: its `Config` has one field fewer than the stored one. It
-    // refuses every gated call, and its `upgrade` still finds the admin and runs.
+    // Back to the schema 1 build, with no migration: its `Config` has two fields fewer than the stored one. It
+    // refuses every gated call, its `authority` included, and its `upgrade` still finds the admin and runs.
     assert_eq!(upgrade(&f, &one), Ok(()));
     assert_eq!(f.vault.executable(), Some(Executable::Wasm(one.clone())));
     assert_eq!(c.schema_version(), 2);
-    assert_eq!(c.try_total_supply(), Err(Ok(Error::Schema.into())));
-    upgrade_needs_the_admin(&f, &field);
-    assert_eq!(upgrade(&f, &field), Ok(()));
-    assert_eq!(f.vault.executable(), Some(Executable::Wasm(field)));
-    assert_eq!(stored_config(&f), config);
+    for (name, r) in every(&f, &table, &["upgrade", "schema_version", "locked"]) {
+        assert_eq!(r, Err(Error::Schema.into()), "{name}");
+    }
+    upgrade_needs_the_admin(&f, &two);
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(two)));
+    assert_eq!(c.config(), config);
     assert_eq!((c.total_supply(), c.total_assets()), (before.7, before.8));
     f.deposit(SEED_ASSETS);
     assert!(c.balance(&f.user) > before.4);
 }
 
 #[test]
+fn the_converting_migration_applies_the_writers_rules_and_a_second_migration_is_a_no_op() {
+    let f = Fixture::from_wasm(VAULT_WASM_1, false, false);
+    let (e, c) = (&f.e, f.client());
+    let [_, two, _, _] = hashes(&f);
+    let config = converted(&f, &vec![e, aqua_pool(e)], 25_000);
+    assert_eq!(config.min_health_bps, 12_500);
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    let stored = instance(&f);
+    let mut cases = std::vec::Vec::new();
+    for max_health_bps in [12_500, 12_499] {
+        let mut new = config.clone();
+        new.max_health_bps = max_health_bps;
+        cases.push(new);
+    }
+    let mut many = config.clone();
+    while many.aqua_pools.len() < 17 {
+        many.aqua_pools.push_back(aqua_pool(e));
+    }
+    cases.push(many.clone());
+    let mut executor = config.clone();
+    executor.executor = Address::generate(e);
+    cases.push(executor);
+    for new in cases {
+        assert_eq!(migrate(&f, &new), Err(Error::Invalid.into()));
+        assert_eq!(instance(&f), stored);
+    }
+    // At the bounds.
+    many.aqua_pools.pop_back();
+    many.max_health_bps = 12_501;
+    assert_eq!(migrate(&f, &many), Ok(()));
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(c.config(), many);
+    let after = instance(&f);
+    assert_eq!(migrate(&f, &config), Ok(()));
+    vault_events(&f, &[]);
+    assert_eq!(instance(&f), after);
+    assert_eq!(c.config(), many);
+}
+
+#[test]
 fn an_unauthorized_upgrade_lock_or_migrate_reverts() {
-    let (f, [one, two, _]) = at_build(1);
+    let (f, [_, two, three, _]) = at_build(2);
     let e = &f.e;
     let config = f.client().config();
     let cases: [(&str, Vec<Val>); 3] = [
-        ("upgrade", (two,).into_val(e)),
+        ("upgrade", (three,).into_val(e)),
         ("lock", ().into_val(e)),
         ("migrate", (config,).into_val(e)),
     ];
@@ -546,16 +853,17 @@ fn an_unauthorized_upgrade_lock_or_migrate_reverts() {
             refused(&f.e, call(&f, name, args.clone()), &f.admin);
         }
     }
-    assert_eq!(f.vault.executable(), Some(Executable::Wasm(one)));
+    assert_eq!(f.vault.executable(), Some(Executable::Wasm(two)));
     assert!(!f.client().locked());
 }
 
 #[test]
 fn after_lock_every_upgrade_and_migration_reverts_on_every_build() {
-    for k in 1..=3 {
+    for k in 1..=4 {
         let (f, hashes) = at_build(k);
         let (e, c) = (&f.e, f.client());
-        let config = c.config();
+        // On every build the fixture's configuration: build 1 stores it without the two added fields.
+        let config = converted(&f, &vec![e], 30_000);
         f.auth(&f.admin, "lock", ().into_val(e));
         c.lock();
         assert_eq!(e.auths(), f.authorized(&f.admin, "lock", ().into_val(e)));

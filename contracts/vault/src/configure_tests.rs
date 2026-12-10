@@ -11,7 +11,7 @@ use soroban_sdk::{
         Address as _, Events as _,
     },
     token::TokenClient,
-    vec, Address, BytesN, IntoVal, Map, Symbol, Val, Vec,
+    vec, Address, BytesN, Env, IntoVal, Map, Symbol, Val, Vec,
 };
 
 /// Every exported function but `__constructor`, with valid-shaped arguments. `hash` is what `apply_change` and
@@ -144,7 +144,7 @@ fn persistent(f: &Fixture) -> Map<Val, Val> {
     f.e.as_contract(&f.vault, || f.e.storage().persistent().all())
 }
 /// `map` without the entries of `keys`.
-fn without(f: &Fixture, mut map: Map<Val, Val>, keys: &[Key]) -> Map<Val, Val> {
+pub(super) fn without(f: &Fixture, mut map: Map<Val, Val>, keys: &[Key]) -> Map<Val, Val> {
     for k in keys {
         map.remove(k.into_val(&f.e));
     }
@@ -164,6 +164,12 @@ fn vault_events(f: &Fixture, expected: &[(Vec<Val>, Val)]) {
         all.push_back((f.vault.clone(), topics.clone(), *data));
     }
     assert_eq!(f.e.events().all().filter_by_contract(&f.vault), all);
+}
+/// An Aquarius pool entry: a sorted token set and a pool hash.
+pub(super) fn aqua_pool(e: &Env) -> (Vec<Address>, BytesN<32>) {
+    let (a, b) = (Address::generate(e), Address::generate(e));
+    let tokens = if a < b { vec![e, a, b] } else { vec![e, b, a] };
+    (tokens, BytesN::from_array(e, &[7; 32]))
 }
 fn kind(c: &mut Config, asset: &Address, kind: AssetKind) {
     let i = c.assets.iter().position(|a| a.address == *asset).unwrap() as u32;
@@ -231,7 +237,7 @@ fn outside(f: &Fixture) -> std::vec::Vec<Config> {
 }
 /// One configuration per bound of the constructor's checks, each breaking that bound alone.
 fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
-    let changes: [fn(&Fixture, &mut Config); 19] = [
+    let changes: [fn(&Fixture, &mut Config); 21] = [
         |f, c| c.assets = vec![&f.e],
         |_, c| {
             for _ in 0..5 {
@@ -256,6 +262,12 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
         |_, c| c.max_loss_bps = 201,
         |_, c| c.max_debt_bps = 5001,
         |_, c| c.min_health_bps = 12_499,
+        |_, c| c.max_health_bps = c.min_health_bps,
+        |f, c| {
+            for _ in 0..17 - c.aqua_pools.len() {
+                c.aqua_pools.push_back(aqua_pool(&f.e));
+            }
+        },
         |_, c| c.cooldown = 0,
         |f, c| {
             let mut reversed = vec![&f.e];
@@ -288,11 +300,12 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
 
 #[test]
 fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
-    let changes: [fn(&Fixture, &mut Config); 15] = [
+    let changes: [fn(&Fixture, &mut Config); 17] = [
         |f, c| kind(c, &f.risk, AssetKind::Reward),
         |f, c| c.oracle = Address::generate(&f.e),
         |f, c| c.router = Address::generate(&f.e),
         |f, c| c.route_contracts.push_back(Address::generate(&f.e)),
+        |f, c| c.aqua_pools.push_back(aqua_pool(&f.e)),
         |f, c| c.pool = Some(Address::generate(&f.e)),
         |f, c| remove(&mut c.pool_assets, &f.risk),
         |_, c| c.borrowing = true,
@@ -304,6 +317,7 @@ fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
         |_, c| c.cooldown = 10,
         |_, c| c.max_debt_bps = 2000,
         |_, c| c.min_health_bps = 13_000,
+        |_, c| c.max_health_bps = 40_000,
     ];
     for change in changes {
         let f = Fixture::new(true, false);
@@ -315,7 +329,7 @@ fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
         vault_events(
             &f,
             &[(
-                (symbol_short!("configure"), 1u32).into_val(&f.e),
+                (symbol_short!("configure"), 2u32).into_val(&f.e),
                 (2u32, new.clone()).into_val(&f.e),
             )],
         );
@@ -543,6 +557,7 @@ fn no_entry_point_runs_while_a_migration_is_pending() {
         "migrate",
         "schema_version",
         "locked",
+        "authority",
     ];
     let gated: std::vec::Vec<_> = calls.iter().filter(|(n, _)| !ungated.contains(n)).collect();
     for (name, args) in &gated {
@@ -587,7 +602,7 @@ fn migrate_writes_only_the_listed_values_and_a_second_migration_is_a_no_op() {
         &f,
         &[
             (
-                (symbol_short!("configure"), 1u32).into_val(&f.e),
+                (symbol_short!("configure"), 2u32).into_val(&f.e),
                 (state.version + 1, new.clone()).into_val(&f.e),
             ),
             (

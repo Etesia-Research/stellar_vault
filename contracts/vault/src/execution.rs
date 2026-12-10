@@ -33,7 +33,7 @@ pub trait Aggregator {
 #[inline(never)]
 fn hash_target(e: &Env, target: &Target) -> BytesN<32> {
     e.crypto()
-        .sha256(&(symbol_short!("target_v1"), target.clone()).to_xdr(e))
+        .sha256(&(symbol_short!("target_v2"), target.clone()).to_xdr(e))
         .to_bytes()
 }
 #[inline(never)]
@@ -88,68 +88,64 @@ fn validate_target(e: &Env, prices: &mut Prices, t: &Target) {
     {
         panic_with_error!(e, Error::Target);
     }
-    let mut sum = 0u32;
-    let mut reserve = 0u32;
-    let mut settlement = 0u32;
+    let mut sum = 0i64;
+    let mut settlement = 0i64;
     for (i, a) in c.assets.iter().enumerate() {
         let weight = t.weights.get(i as u32).unwrap();
-        if t.assets.get(i as u32).unwrap() != a.address || weight > 10_000 {
+        // Only XLM can be short, by at most the debt bound while it holds its 250 bps buffer.
+        let (low, high) = match a.kind {
+            AssetKind::Settlement => {
+                settlement = i64::from(weight);
+                (250, i32::MAX)
+            }
+            AssetKind::Xlm if c.borrowing => (250 - c.max_debt_bps as i32, 4_000),
+            AssetKind::Xlm => (250, 4_000),
+            AssetKind::Risk => (0, 4_000),
+            AssetKind::Reserve => (0, i32::MAX),
+            AssetKind::Reward => (0, 0),
+        };
+        if t.assets.get(i as u32).unwrap() != a.address || !(low..=high).contains(&weight) {
             panic_with_error!(e, Error::Target);
         }
-        sum = sum
-            .checked_add(weight)
-            .unwrap_or_else(|| panic_with_error!(e, Error::Overflow));
-        match a.kind {
-            AssetKind::Settlement => {
-                if weight < 250 {
-                    panic_with_error!(e, Error::Target);
-                }
-                settlement = weight;
-            }
-            AssetKind::Xlm => {
-                if !(250..=4_000).contains(&weight) {
-                    panic_with_error!(e, Error::Target);
-                }
-            }
-            AssetKind::Risk => {
-                if weight > 4_000 {
-                    panic_with_error!(e, Error::Target);
-                }
-            }
-            AssetKind::Reserve => reserve += weight,
-            AssetKind::Reward => {
-                if weight != 0 {
-                    panic_with_error!(e, Error::Target);
-                }
-            }
-        }
+        sum += i64::from(weight);
     }
-    if sum != 10_000 || settlement - 250 != (reserve + settlement - 250) * t.yield_bps / 10_000 {
+    // The USDC weight covers its floor and the yield share, and may exceed them.
+    if sum != 10_000 || settlement - 250 < residual(&c.assets, t) * i64::from(t.yield_bps) / 10_000
+    {
         panic_with_error!(e, Error::Target);
     }
     if t.yield_bps > 0 && (c.pool.is_none() || !c.pool_assets.contains(c.usdc)) {
         panic_with_error!(e, Error::Target);
     }
 }
-#[inline(never)]
-fn yield_limit(e: &Env, t: &Target, equity: i128) -> i128 {
-    let c = storage::config(e);
-    let mut trend_bps = 0;
-    for (i, a) in c.assets.iter().enumerate() {
-        let w = t.weights.get(i as u32).unwrap();
-        match a.kind {
-            AssetKind::Risk => trend_bps += w,
-            AssetKind::Xlm => trend_bps += w - 250,
-            _ => (),
+/// The residual in bps: the Reserve weights plus the USDC weight, less its 250 bps floor.
+pub(crate) fn residual(assets: &Vec<Asset>, t: &Target) -> i64 {
+    let mut r = -250;
+    for (i, a) in assets.iter().enumerate() {
+        if matches!(a.kind, AssetKind::Reserve | AssetKind::Settlement) {
+            r += i64::from(t.weights.get(i as u32).unwrap());
         }
     }
+    r
+}
+#[inline(never)]
+pub(crate) fn yield_limit(e: &Env, t: &Target, equity: i128) -> i128 {
     mul_div(
         e,
         equity,
-        i128::from(9_500 - trend_bps) * i128::from(t.yield_bps),
+        i128::from(residual(&storage::config(e).assets, t)) * i128::from(t.yield_bps),
         BPS * BPS,
         false,
     )
+}
+/// The desired value of weight `w`: its magnitude is rounded down, so a short rounds toward zero.
+pub(crate) fn desired(e: &Env, equity: i128, w: i32) -> i128 {
+    let value = mul_div(e, equity, i128::from(w.unsigned_abs()), BPS, false);
+    if w < 0 {
+        -value
+    } else {
+        value
+    }
 }
 #[inline(never)]
 fn distance(
@@ -164,13 +160,7 @@ fn distance(
         let amount = add(e, add(e, h.spot, h.supply), h.collateral);
         let net = mark_value(e, prices, &h.asset, amount, false)
             - mark_value(e, prices, &h.asset, h.debt, true);
-        let desired = mul_div(
-            e,
-            equity,
-            i128::from(t.weights.get(i as u32).unwrap()),
-            BPS,
-            false,
-        );
+        let desired = desired(e, equity, t.weights.get(i as u32).unwrap());
         sum = add(e, sum, (net - desired).abs());
         if h.asset == storage::config(e).usdc {
             sum = add(e, sum, (h.supply - yield_limit(e, t, equity)).abs());
@@ -199,10 +189,49 @@ fn swap(e: &Env, prices: &mut Prices, s: &Swap) -> i128 {
         }
         let mut seen = Vec::new(e);
         for (i, hop) in route.hops.iter().enumerate() {
-            let Hop::Soroswap(h) = hop else {
-                panic_with_error!(e, Error::Unauthorized);
+            // A hop's input and outputs, once each pool it names is found listed. An Aqua hop
+            // names its pools by token set and pool hash, one step each.
+            let mut named = Vec::new(e);
+            let (token_in, outputs) = match hop {
+                Hop::Soroswap(SoroswapHop {
+                    pair: pool,
+                    token_in,
+                    token_out,
+                })
+                | Hop::Sushi(SushiHop {
+                    pool,
+                    token_in,
+                    token_out,
+                    ..
+                })
+                | Hop::Comet(CometHop {
+                    pool,
+                    token_in,
+                    token_out,
+                }) => {
+                    if !c.route_contracts.contains(pool) {
+                        panic_with_error!(e, Error::Unauthorized);
+                    }
+                    (token_in, vec![e, token_out])
+                }
+                Hop::Aqua(h) => {
+                    if h.steps.is_empty() || h.steps.len() > 4 {
+                        panic_with_error!(e, Error::Invalid);
+                    }
+                    let mut outputs = Vec::new(e);
+                    for (tokens, hash, token_out) in h.steps.iter() {
+                        if !c.aqua_pools.contains((tokens.clone(), hash)) {
+                            panic_with_error!(e, Error::Unauthorized);
+                        }
+                        // Every token of a step's pool is one the route names.
+                        named.append(&tokens);
+                        outputs.push_back(token_out);
+                    }
+                    (h.token_in, outputs)
+                }
+                Hop::Phoenix(_) => panic_with_error!(e, Error::Unauthorized),
             };
-            for a in [h.token_in.clone(), h.token_out.clone()] {
+            for a in outputs.iter().chain(named.iter()).chain([token_in.clone()]) {
                 pricing::asset(e, &a);
                 if a != s.token_in && a != s.token_out {
                     intermediate.set(a, 0i128);
@@ -210,14 +239,13 @@ fn swap(e: &Env, prices: &mut Prices, s: &Swap) -> i128 {
             }
             // The route's path is the first input followed by every hop output.
             if i == 0 {
-                seen.push_back(h.token_in);
+                seen.push_back(token_in);
             }
-            if seen.contains(h.token_out.clone()) {
-                panic_with_error!(e, Error::Invalid);
-            }
-            seen.push_back(h.token_out);
-            if !c.route_contracts.contains(h.pair) {
-                panic_with_error!(e, Error::Unauthorized);
+            for a in outputs.iter() {
+                if seen.contains(a.clone()) {
+                    panic_with_error!(e, Error::Invalid);
+                }
+                seen.push_back(a);
             }
         }
     }
@@ -276,7 +304,10 @@ fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128) {
     if !c.borrowing && (2..=4).contains(&kind) {
         panic_with_error!(e, Error::BorrowingDisabled);
     }
-    if kind == 0 && *asset != c.usdc {
+    // Supply, Collateral and Release name USDC; Borrow and Repay name XLM.
+    if (matches!(kind, 0 | 2 | 3) && *asset != c.usdc)
+        || (kind >= 4 && pricing::asset(e, asset).kind != AssetKind::Xlm)
+    {
         panic_with_error!(e, Error::Invalid);
     }
     let pool = c
@@ -470,6 +501,7 @@ fn check_positions(
     holdings: &Vec<Holding>,
     supplies: bool,
     withdraw_only: bool,
+    collateralizes: bool,
 ) {
     let c = storage::config(e);
     let mut debt = 0;
@@ -483,8 +515,7 @@ fn check_positions(
             false,
         );
         debt = add(e, debt, mark_value(e, prices, &h.asset, h.debt, true));
-        if !c.borrowing
-            && matches!(a.kind, AssetKind::Risk | AssetKind::Xlm)
+        if matches!(a.kind, AssetKind::Risk | AssetKind::Xlm)
             && gross > mul_div(e, equity, 4_000, BPS, false)
         {
             panic_with_error!(e, Error::Limit);
@@ -510,7 +541,19 @@ fn check_positions(
     if debt > mul_div(e, equity, i128::from(c.max_debt_bps), BPS, false) {
         panic_with_error!(e, Error::Limit);
     }
-    blend::check_health(e);
+    // Health is at least the floor while there is debt. A plan that posts collateral must leave debt and health
+    // at most the ceiling.
+    let (collateral, pool_debt) = blend::health(e);
+    if pool_debt > 0 {
+        let health = mul_div(e, collateral, BPS, pool_debt, false);
+        if health < i128::from(c.min_health_bps)
+            || (collateralizes && health > i128::from(c.max_health_bps))
+        {
+            panic_with_error!(e, Error::Limit);
+        }
+    } else if collateralizes {
+        panic_with_error!(e, Error::Limit);
+    }
 }
 
 // While limits remain breached, recovery must reduce debt and leverage without worsening
@@ -578,7 +621,7 @@ impl Vault {
         e.storage().instance().set(&Key::Target, &target);
         #[allow(deprecated)]
         e.events()
-            .publish((symbol_short!("target"), 1u32), (hash.clone(), target));
+            .publish((symbol_short!("target"), 2u32), (hash.clone(), target));
         storage::leave(&e);
         hash
     }
@@ -648,6 +691,10 @@ impl Vault {
             .actions
             .iter()
             .all(|a| matches!(a, Action::Withdraw(..)));
+        let collateralizes = plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::Collateral(..)));
         check_positions(
             &e,
             &mut prices,
@@ -656,6 +703,7 @@ impl Vault {
             &new,
             supplies,
             withdraw_only,
+            collateralizes,
         );
         limits(&e, before, after, turnover);
         #[allow(deprecated)]

@@ -495,6 +495,7 @@ fn funded_vault(f: &Fixture) -> (Address, Address) {
         oracle: f.provider.clone(),
         router: Address::generate(e),
         route_contracts: Vec::new(e),
+        aqua_pools: Vec::new(e),
         pool: None,
         pool_assets: Vec::new(e),
         admin: admin.clone(),
@@ -514,6 +515,7 @@ fn funded_vault(f: &Fixture) -> (Address, Address) {
         cooldown: 1,
         max_debt_bps: 0,
         min_health_bps: 12500,
+        max_health_bps: 30_000,
     };
     let vault = e.register(Vault, (c, admin.clone()));
     (vault, user)

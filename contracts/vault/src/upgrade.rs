@@ -6,6 +6,7 @@ use crate::{
 };
 use soroban_sdk::{
     contractimpl, panic_with_error, symbol_short, Address, BytesN, ContractExecutable, Env,
+    FromVal, Map, Symbol, Val,
 };
 
 #[inline(never)]
@@ -45,7 +46,7 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
     storage::save(e, &s);
     #[allow(deprecated)]
     e.events()
-        .publish((symbol_short!("configure"), 1u32), (s.version, new.clone()));
+        .publish((symbol_short!("configure"), 2u32), (s.version, new.clone()));
 }
 
 #[contractimpl]
@@ -85,20 +86,20 @@ impl Vault {
             panic_with_error!(&e, Error::Schema);
         }
         if from < SCHEMA {
-            // No stored shape has changed since schema 1, so a migration rewrites the listed values only.
-            #[cfg(not(feature = "config-field"))]
-            let old = storage::config(&e);
-            // Test build only. It stands for a release that adds a field to `Config`: schema 1's `Config` is read by
-            // field name and the added field is taken from the new configuration.
-            #[cfg(feature = "config-field")]
-            let old = {
-                use soroban_sdk::{FromVal, Map, Symbol, Val};
+            let old = if from < 2 {
+                // Schema 1's `Config` lacks `aqua_pools` and `max_health_bps`: it is read by field name and the two
+                // are taken from the new configuration. Schema 1's target is target v1, which no later code reads
+                // (S6): it is removed without being decoded.
                 let mut old: Map<Symbol, Val> = e.storage().instance().get(&Key::Config).unwrap();
+                old.set(Symbol::new(&e, "aqua_pools"), config.aqua_pools.to_val());
                 old.set(
                     Symbol::new(&e, "max_health_bps"),
                     config.max_health_bps.into(),
                 );
+                e.storage().instance().remove(&Key::Target);
                 Config::from_val(&e, old.as_val())
+            } else {
+                storage::config(&e)
             };
             rewrite(&e, &old, &config);
             e.storage().instance().set(&Key::Schema, &SCHEMA);
@@ -122,8 +123,8 @@ impl Vault {
     pub fn schema_version(e: Env) -> u32 {
         storage::schema(&e)
     }
+    // Ungated: the address that may upgrade, which `upgrade` reads the same way on every stored schema.
     pub fn authority(e: Env) -> Address {
-        storage::ready(&e);
-        storage::config(&e).admin
+        storage::admin(&e)
     }
 }
