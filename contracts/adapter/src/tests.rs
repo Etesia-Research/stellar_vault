@@ -22,6 +22,10 @@ mod factory {
 mod defindex {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/defindex_vault_ae3409a4.wasm");
 }
+// Test code: D7-08 through the adapter on the pinned Blend stack, and D7-09 on the pinned DeFindex vault.
+mod exits;
+mod nav;
+
 const ADAPTER_WASM: &[u8] =
     include_bytes!("../../../target/wasm32v1-none/release/etesia_defindex_adapter.wasm");
 

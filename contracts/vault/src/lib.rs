@@ -730,6 +730,8 @@ impl Vault {
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod blend_exit_tests;
+#[cfg(test)]
 mod configure_tests;
 #[cfg(test)]
 mod exit_tests;
