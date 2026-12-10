@@ -54,6 +54,7 @@ fn validate(e: &Env, config: &Config) {
     if config.assets.is_empty()
         || config.assets.len() > 8
         || config.route_contracts.len() > 16
+        || config.aqua_pools.len() > 16
         || config.pool_assets.len() > 7
         || config.max_price_age == 0
         || config.max_price_age > 3600
@@ -63,6 +64,7 @@ fn validate(e: &Env, config: &Config) {
         || config.max_loss_bps > 200
         || config.max_debt_bps > 5_000
         || config.min_health_bps < 12_500
+        || config.max_health_bps <= config.min_health_bps
         || config.cooldown == 0
     {
         panic_with_error!(e, Error::Invalid);
@@ -84,12 +86,37 @@ fn validate(e: &Env, config: &Config) {
         }
         previous = Some(a.address);
     }
-    if !usdc || (config.pool.is_none() && !config.pool_assets.is_empty()) {
+    // At most one XLM asset: the bounds of the XLM weight rule and of the debt bound are stated for one.
+    if !usdc
+        || (config.pool.is_none() && !config.pool_assets.is_empty())
+        || config
+            .assets
+            .iter()
+            .filter(|a| a.kind == AssetKind::Xlm)
+            .count()
+            > 1
+    {
         panic_with_error!(e, Error::Invalid);
     }
     for a in config.pool_assets.iter() {
         if !config.assets.iter().any(|x| x.address == a) {
             panic_with_error!(e, Error::Invalid);
+        }
+    }
+    // An Aquarius entry names at least two configured tokens in strictly ascending order: the Aquarius router refuses
+    // an unsorted list and a swap refuses a step naming an unconfigured token, so any other entry could never be used.
+    for (tokens, _) in config.aqua_pools.iter() {
+        if tokens.len() < 2 {
+            panic_with_error!(e, Error::Invalid);
+        }
+        let mut last: Option<Address> = None;
+        for t in tokens.iter() {
+            if last.as_ref().map(|l| *l >= t).unwrap_or(false)
+                || !config.assets.iter().any(|a| a.address == t)
+            {
+                panic_with_error!(e, Error::Invalid);
+            }
+            last = Some(t);
         }
     }
 }
@@ -242,7 +269,7 @@ impl Vault {
         });
         #[allow(deprecated)]
         e.events()
-            .publish((symbol_short!("init"), 1u32), (config, SEED_ASSETS, seed));
+            .publish((symbol_short!("init"), 2u32), (config, SEED_ASSETS, seed));
         storage::leave(&e);
     }
     pub fn config(e: Env) -> Config {
@@ -626,6 +653,8 @@ mod configure_tests;
 #[cfg(test)]
 mod soroswap_tests;
 #[cfg(test)]
+mod target_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
@@ -633,3 +662,5 @@ pub mod testutils;
 mod upgrade_tests;
 #[cfg(test)]
 mod valuation_tests;
+#[cfg(test)]
+mod venue_tests;

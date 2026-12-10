@@ -361,47 +361,6 @@ fn generated_cash_flow_sequences_conserve_assets_and_supply() {
 }
 
 #[test]
-fn python_rust_target_hash_golden_vector() {
-    use soroban_sdk::{Address, BytesN};
-    let f = Fixture::new(false, false);
-    let e = &f.e;
-    let t = Target {
-        network: BytesN::from_array(e, &[1; 32]),
-        vault: Address::from_str(
-            e,
-            "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M",
-        ),
-        epoch: 7,
-        expiry: 1789740000,
-        model: BytesN::from_array(e, &[2; 32]),
-        dataset: BytesN::from_array(e, &[3; 32]),
-        holdings: BytesN::from_array(e, &[4; 32]),
-        assets: vec![
-            e,
-            Address::from_str(
-                e,
-                "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-            ),
-            Address::from_str(
-                e,
-                "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
-            ),
-        ],
-        weights: vec![e, 250, 9750],
-        yield_bps: 0,
-        equity: 10_000_000_000,
-        supply: 1_000_000_000_000_000,
-    };
-    assert_eq!(
-        f.client().target_hash(&t).to_array(),
-        [
-            0x45, 0x58, 0x07, 0x3d, 0x15, 0x86, 0x19, 0xc1, 0x6b, 0x00, 0xc0, 0x3b, 0x27, 0xc2,
-            0xb9, 0x0d, 0x60, 0xd7, 0xf7, 0x6a, 0x5c, 0x75, 0xe4, 0x39, 0x2a, 0xf6, 0x31, 0xe5,
-            0xf8, 0x2b, 0x55, 0x64
-        ]
-    );
-}
-#[test]
 fn python_rust_plan_golden_vector() {
     use soroban_sdk::{
         xdr::{Limits, ReadXdr, ToXdr, WriteXdr},
@@ -1812,7 +1771,7 @@ fn golden_vault_and_share_token_events() {
         ),
         (
             other.clone(),
-            (symbol_short!("init"), 1u32).into_val(e),
+            (symbol_short!("init"), 2u32).into_val(e),
             (config, SEED_ASSETS, seed).into_val(e),
         ),
     ];
@@ -1878,7 +1837,7 @@ fn golden_vault_and_share_token_events() {
     let hash = c.publish_target(&t);
     check(&|| {
         std::vec![(
-            (symbol_short!("target"), 1u32).into_val(e),
+            (symbol_short!("target"), 2u32).into_val(e),
             (hash.clone(), t.clone()).into_val(e),
         )]
     });

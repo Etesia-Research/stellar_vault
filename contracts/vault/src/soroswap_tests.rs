@@ -1,4 +1,4 @@
-//! Native tests against mainnet Soroswap code: the Aggregator v3 (SHA-256 `437653…`), router
+//! Native tests against mainnet Soroswap code: the Aggregator v3 (SHA-256 `72138d72…`), router
 //! (`4c3db3eb…`), factory (`5db738b0…`) and pair (`18051456…`) WASMs, all verified by
 //! `fixtures/wasm/SHA256SUMS`.
 //!
@@ -20,7 +20,7 @@ use soroban_sdk::{
 };
 
 #[allow(clippy::too_many_arguments)]
-mod v3 {
+pub(super) mod v3 {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/soroswap_aggregator_v3.wasm");
 }
 #[allow(clippy::too_many_arguments)]
@@ -36,8 +36,8 @@ mod pair {
 
 const PROTOCOL_BPS: u32 = 10;
 const DEPTH: i128 = SEED_ASSETS * 100;
-const AMOUNT: i128 = SEED_ASSETS / 40;
-const FEE: i128 = AMOUNT * PROTOCOL_BPS as i128 / BPS;
+pub(super) const AMOUNT: i128 = SEED_ASSETS / 40;
+pub(super) const FEE: i128 = AMOUNT * PROTOCOL_BPS as i128 / BPS;
 
 // v3 with the test router and an Aqua placeholder, and three pairs seeded at parity with the
 // oracle fixture: route_contracts = [USDC/XLM, XLM/RESERVE, USDC/RESERVE].
@@ -89,23 +89,23 @@ fn hop(pair: &Address, token_in: &Address, token_out: &Address) -> Hop {
         token_out: token_out.clone(),
     })
 }
-fn route(f: &Fixture, amount_in: i128, hops: &[Hop]) -> Route {
+pub(super) fn route(f: &Fixture, amount_in: i128, hops: &[Hop]) -> Route {
     Route {
         amount_in,
         hops: Vec::from_slice(&f.e, hops),
     }
 }
 // A USDC -> XLM swap of AMOUNT over `routes`.
-fn swap(f: &Fixture, routes: &[Route]) -> Swap {
+pub(super) fn swap(f: &Fixture, routes: &[Route]) -> Swap {
     let mut s = f.swap(&f.usdc, &f.xlm, AMOUNT);
     s.routes = Vec::from_slice(&f.e, routes);
     s
 }
 // One route of one hop carrying the post-fee amount.
-fn single(f: &Fixture, h: Hop) -> Swap {
+pub(super) fn single(f: &Fixture, h: Hop) -> Swap {
     swap(f, &[route(f, AMOUNT - FEE, &[h])])
 }
-fn execute(f: &Fixture, s: Swap) -> Result<(), soroban_sdk::Error> {
+pub(super) fn execute(f: &Fixture, s: Swap) -> Result<(), soroban_sdk::Error> {
     let p = f.plan(vec![&f.e, Action::Swap(s)], 0);
     f.auth(&f.executor, "execute", (p.clone(),).into_val(&f.e));
     match f.client().try_execute(&p) {
@@ -115,7 +115,7 @@ fn execute(f: &Fixture, s: Swap) -> Result<(), soroban_sdk::Error> {
 }
 // The contract that raised the first error of the last call, and that error. v3 codes 1-12
 // mean different things in the vault, so a failure is identified by its contract.
-fn origin(e: &Env) -> (Address, ScError) {
+pub(super) fn origin(e: &Env) -> (Address, ScError) {
     let error = ScVal::try_from_val(e, &symbol_short!("error").to_val()).unwrap();
     e.host()
         .get_diagnostic_events()
@@ -139,7 +139,7 @@ fn origin(e: &Env) -> (Address, ScError) {
         .unwrap()
 }
 // How a host auth failure below a native contract reaches that contract's caller.
-fn context_error() -> soroban_sdk::Error {
+pub(super) fn context_error() -> soroban_sdk::Error {
     soroban_sdk::Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
 }
 fn sc(e: &Env, v: Val) -> ScVal {

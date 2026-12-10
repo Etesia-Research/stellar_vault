@@ -11,7 +11,7 @@ use soroban_sdk::{
         Address as _, Events as _,
     },
     token::TokenClient,
-    vec, Address, BytesN, IntoVal, Map, Symbol, Val, Vec,
+    vec, Address, BytesN, Env, IntoVal, Map, Symbol, Val, Vec,
 };
 
 /// Every exported function but `__constructor`, with valid-shaped arguments. `hash` is what `apply_change` and
@@ -144,7 +144,7 @@ fn persistent(f: &Fixture) -> Map<Val, Val> {
     f.e.as_contract(&f.vault, || f.e.storage().persistent().all())
 }
 /// `map` without the entries of `keys`.
-fn without(f: &Fixture, mut map: Map<Val, Val>, keys: &[Key]) -> Map<Val, Val> {
+pub(super) fn without(f: &Fixture, mut map: Map<Val, Val>, keys: &[Key]) -> Map<Val, Val> {
     for k in keys {
         map.remove(k.into_val(&f.e));
     }
@@ -164,6 +164,12 @@ fn vault_events(f: &Fixture, expected: &[(Vec<Val>, Val)]) {
         all.push_back((f.vault.clone(), topics.clone(), *data));
     }
     assert_eq!(f.e.events().all().filter_by_contract(&f.vault), all);
+}
+/// An Aquarius pool entry: the sorted token set of `a` and `b` and a pool hash.
+pub(super) fn aqua_pool(e: &Env, a: &Address, b: &Address) -> (Vec<Address>, BytesN<32>) {
+    let (a, b) = (a.clone(), b.clone());
+    let tokens = if a < b { vec![e, a, b] } else { vec![e, b, a] };
+    (tokens, BytesN::from_array(e, &[7; 32]))
 }
 fn kind(c: &mut Config, asset: &Address, kind: AssetKind) {
     let i = c.assets.iter().position(|a| a.address == *asset).unwrap() as u32;
@@ -231,7 +237,7 @@ fn outside(f: &Fixture) -> std::vec::Vec<Config> {
 }
 /// One configuration per bound of the constructor's checks, each breaking that bound alone.
 fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
-    let changes: [fn(&Fixture, &mut Config); 19] = [
+    let changes: [fn(&Fixture, &mut Config); 26] = [
         |f, c| c.assets = vec![&f.e],
         |_, c| {
             for _ in 0..5 {
@@ -256,6 +262,12 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
         |_, c| c.max_loss_bps = 201,
         |_, c| c.max_debt_bps = 5001,
         |_, c| c.min_health_bps = 12_499,
+        |_, c| c.max_health_bps = c.min_health_bps,
+        |f, c| {
+            for _ in 0..17 - c.aqua_pools.len() {
+                c.aqua_pools.push_back(aqua_pool(&f.e, &f.usdc, &f.xlm));
+            }
+        },
         |_, c| c.cooldown = 0,
         |f, c| {
             let mut reversed = vec![&f.e];
@@ -274,6 +286,26 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
         |f, c| kind(c, &f.xlm, AssetKind::Settlement),
         |_, c| c.pool = None,
         |f, c| c.pool_assets.push_back(Address::generate(&f.e)),
+        |f, c| kind(c, &f.reserve, AssetKind::Xlm),
+        |f, c| {
+            let (mut tokens, hash) = aqua_pool(&f.e, &f.usdc, &f.xlm);
+            tokens.pop_back();
+            c.aqua_pools.push_back((tokens, hash));
+        },
+        |f, c| {
+            let (tokens, hash) = aqua_pool(&f.e, &f.usdc, &f.xlm);
+            let descending = vec![&f.e, tokens.get(1).unwrap(), tokens.get(0).unwrap()];
+            c.aqua_pools.push_back((descending, hash));
+        },
+        |f, c| {
+            let (_, hash) = aqua_pool(&f.e, &f.usdc, &f.xlm);
+            c.aqua_pools
+                .push_back((vec![&f.e, f.usdc.clone(), f.usdc.clone()], hash));
+        },
+        |f, c| {
+            c.aqua_pools
+                .push_back(aqua_pool(&f.e, &f.usdc, &Address::generate(&f.e)))
+        },
     ];
     let c = f.client().config();
     changes
@@ -288,11 +320,12 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
 
 #[test]
 fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
-    let changes: [fn(&Fixture, &mut Config); 15] = [
+    let changes: [fn(&Fixture, &mut Config); 17] = [
         |f, c| kind(c, &f.risk, AssetKind::Reward),
         |f, c| c.oracle = Address::generate(&f.e),
         |f, c| c.router = Address::generate(&f.e),
         |f, c| c.route_contracts.push_back(Address::generate(&f.e)),
+        |f, c| c.aqua_pools.push_back(aqua_pool(&f.e, &f.usdc, &f.xlm)),
         |f, c| c.pool = Some(Address::generate(&f.e)),
         |f, c| remove(&mut c.pool_assets, &f.risk),
         |_, c| c.borrowing = true,
@@ -304,6 +337,7 @@ fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
         |_, c| c.cooldown = 10,
         |_, c| c.max_debt_bps = 2000,
         |_, c| c.min_health_bps = 13_000,
+        |_, c| c.max_health_bps = 40_000,
     ];
     for change in changes {
         let f = Fixture::new(true, false);
@@ -315,7 +349,7 @@ fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
         vault_events(
             &f,
             &[(
-                (symbol_short!("configure"), 1u32).into_val(&f.e),
+                (symbol_short!("configure"), 2u32).into_val(&f.e),
                 (2u32, new.clone()).into_val(&f.e),
             )],
         );
@@ -406,6 +440,28 @@ fn configure_refuses_removing_a_held_asset_and_changing_a_pool_with_an_open_posi
     limits.max_slippage_bps = 50;
     assert_eq!(configure(&f, &limits), Ok(()));
     assert_eq!(c.config(), limits);
+}
+
+#[test]
+fn one_configure_removes_an_asset_together_with_the_aqua_pools_entry_that_names_it() {
+    let f = Fixture::new(true, false);
+    let c = f.client();
+    // The vault holds none of `reserve` and it is in no pool list, so only the entry can refuse its removal.
+    let entry = aqua_pool(&f.e, &f.usdc, &f.reserve);
+    let mut listed = c.config();
+    listed.aqua_pools.push_back(entry.clone());
+    assert_eq!(configure(&f, &listed), Ok(()));
+    let kept = dropped(&listed, &f.reserve);
+    assert_eq!(configure(&f, &kept), Err(Error::Invalid.into()));
+    assert_eq!(c.config(), listed);
+    let mut removed = kept;
+    let i = removed.aqua_pools.first_index_of(&entry).unwrap();
+    removed.aqua_pools.remove(i);
+    assert_eq!(configure(&f, &removed), Ok(()));
+    let config = c.config();
+    assert_eq!(config, removed);
+    assert!(!config.assets.iter().any(|a| a.address == f.reserve));
+    assert!(!config.aqua_pools.contains(&entry));
 }
 
 #[test]
@@ -520,6 +576,34 @@ fn configure_writes_only_the_configuration_and_the_state_version() {
 }
 
 #[test]
+fn a_change_of_a_value_the_target_rules_read_removes_the_published_target_and_a_limit_change_keeps_it(
+) {
+    // Each change but the last, a limit, removes the target.
+    let changes: [fn(&Fixture, &mut Config); 5] = [
+        |_, c| c.borrowing = true,
+        |_, c| c.max_debt_bps = 2000,
+        |f, c| remove(&mut c.pool_assets, &f.risk),
+        // No position is open in the pool.
+        |f, c| c.pool = Some(Address::generate(&f.e)),
+        |_, c| c.max_slippage_bps = 50,
+    ];
+    for (i, change) in changes.iter().enumerate() {
+        let f = Fixture::new(true, false);
+        let (e, c) = (&f.e, f.client());
+        let target = f.target(0);
+        f.auth(&f.executor, "publish_target", (target.clone(),).into_val(e));
+        c.publish_target(&target);
+        let mut new = c.config();
+        change(&f, &mut new);
+        assert_eq!(configure(&f, &new), Ok(()));
+        let stored = e.as_contract(&f.vault, || {
+            e.storage().instance().get::<_, Target>(&Key::Target)
+        });
+        assert_eq!(stored, (i == 4).then_some(target), "{i}");
+    }
+}
+
+#[test]
 fn configure_reverts_after_lock() {
     let f = Fixture::new(false, false);
     let config = f.client().config();
@@ -543,6 +627,7 @@ fn no_entry_point_runs_while_a_migration_is_pending() {
         "migrate",
         "schema_version",
         "locked",
+        "authority",
     ];
     let gated: std::vec::Vec<_> = calls.iter().filter(|(n, _)| !ungated.contains(n)).collect();
     for (name, args) in &gated {
@@ -587,7 +672,7 @@ fn migrate_writes_only_the_listed_values_and_a_second_migration_is_a_no_op() {
         &f,
         &[
             (
-                (symbol_short!("configure"), 1u32).into_val(&f.e),
+                (symbol_short!("configure"), 2u32).into_val(&f.e),
                 (state.version + 1, new.clone()).into_val(&f.e),
             ),
             (

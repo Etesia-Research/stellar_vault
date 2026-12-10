@@ -249,13 +249,12 @@ impl RouterFixture {
     }
 }
 
+/// The schema 1 release that this one upgrades from, built from its source.
+pub const VAULT_WASM_1: &[u8] = include_bytes!("../../../target/upgrade/vault-1/etesia_vault.wasm");
 pub const VAULT_WASM: &[u8] =
     include_bytes!("../../../target/wasm32v1-none/release/etesia_vault.wasm");
-pub const VAULT_WASM_2: &[u8] = include_bytes!("../../../target/upgrade/vault-2/etesia_vault.wasm");
 pub const VAULT_WASM_3: &[u8] = include_bytes!("../../../target/upgrade/vault-3/etesia_vault.wasm");
-/// Schema 2 with one more field in `Config`.
-pub const VAULT_WASM_FIELD: &[u8] =
-    include_bytes!("../../../target/upgrade/vault-field/etesia_vault.wasm");
+pub const VAULT_WASM_4: &[u8] = include_bytes!("../../../target/upgrade/vault-4/etesia_vault.wasm");
 
 fn leb(w: &[u8], i: &mut usize) -> usize {
     let (mut value, mut shift) = (0, 0);
@@ -394,7 +393,7 @@ pub struct Fixture {
     pub pair: Address,
     pub pool: Address,
 }
-fn router_venue(e: &Env, _: &Address, tokens: &[Address]) -> (Address, Vec<Address>) {
+pub fn router_venue(e: &Env, _: &Address, tokens: &[Address]) -> (Address, Vec<Address>) {
     let router = e.register(RouterFixture, ());
     for t in tokens {
         StellarAssetClient::new(e, t).mint(&router, &(SEED_ASSETS * 1000));
@@ -504,6 +503,7 @@ impl Fixture {
             oracle: oracle.clone(),
             router: router.clone(),
             route_contracts,
+            aqua_pools: vec![&e],
             pool: if pool { Some(pool_addr.clone()) } else { None },
             pool_assets: if pool {
                 vec![&e, usdc.clone(), xlm.clone(), risk.clone()]
@@ -527,6 +527,7 @@ impl Fixture {
             cooldown: 1,
             max_debt_bps: if borrowing { 5000 } else { 0 },
             min_health_bps: 12500,
+            max_health_bps: 30_000,
         };
         let vault = match wasm {
             Some(w) => {
@@ -627,7 +628,7 @@ impl Fixture {
         let e = &self.e;
         let c = self.client();
         let assets = c.config().assets;
-        let y = 9500 * yield_bps / 10000;
+        let y = 9500 * yield_bps as i32 / 10000;
         let mut addresses = Vec::new(e);
         let mut weights = Vec::new(e);
         for a in assets.iter() {

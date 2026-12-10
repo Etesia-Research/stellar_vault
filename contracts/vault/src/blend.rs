@@ -170,13 +170,3 @@ pub fn health(e: &Env) -> (i128, i128) {
     }
     (collateral, debt)
 }
-
-pub fn check_health(e: &Env) {
-    let (collateral, debt) = health(e);
-    if debt > 0
-        && crate::math::mul_div(e, collateral, 10_000, debt, false)
-            < i128::from(crate::storage::config(e).min_health_bps)
-    {
-        soroban_sdk::panic_with_error!(e, crate::types::Error::Limit);
-    }
-}

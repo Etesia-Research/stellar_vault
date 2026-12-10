@@ -11,12 +11,12 @@ pub const MAX_MANAGEMENT_BPS: u32 = 300;
 pub const MAX_PERFORMANCE_BPS: u32 = 3_000;
 pub const ROLE_DELAY: u32 = 34_560; // two days at five seconds per ledger
 /// The storage layout this code reads and writes, stored apart from `State.version`. The two features exist only for the upgrade tests' builds and are never set in a release build.
-pub const SCHEMA: u32 = if cfg!(feature = "schema-3") {
+pub const SCHEMA: u32 = if cfg!(feature = "schema-4") {
+    4
+} else if cfg!(feature = "schema-3") {
     3
-} else if cfg!(feature = "schema-2") {
-    2
 } else {
-    1
+    2
 };
 
 #[contracterror]
@@ -73,7 +73,6 @@ pub struct Fees {
     pub recipient: Address,
 }
 
-#[cfg(not(feature = "config-field"))]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
@@ -82,35 +81,11 @@ pub struct Config {
     pub oracle: Address,
     /// The Soroswap Aggregator v3 contract that every swap calls.
     pub router: Address,
-    /// The Soroswap pairs a `Hop::Soroswap` may name.
+    /// The pools a Soroswap, SushiSwap V3 or Comet hop may name, by address.
     pub route_contracts: Vec<Address>,
-    pub pool: Option<Address>,
-    pub pool_assets: Vec<Address>,
-    pub admin: Address,
-    pub executor: Address,
-    pub guardian: Address,
-    pub fees: Fees,
-    pub borrowing: bool,
-    pub max_price_age: u64,
-    pub max_slippage_bps: u32,
-    pub max_leg_bps: u32,
-    pub max_turnover_bps: u32,
-    pub max_loss_bps: u32,
-    pub cooldown: u32,
-    pub max_debt_bps: u32,
-    pub min_health_bps: u32,
-}
-/// Test build only, never a release: `Config` with one more field, for the tests that upgrade to and from a build
-/// whose `Config` has another shape.
-#[cfg(feature = "config-field")]
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Config {
-    pub assets: Vec<Asset>,
-    pub usdc: Address,
-    pub oracle: Address,
-    pub router: Address,
-    pub route_contracts: Vec<Address>,
+    /// The Aquarius pools an Aqua hop may name: each entry is a pool's sorted token set and its pool hash, as a
+    /// step of the hop carries them. The aggregator's Aquarius router resolves the pair to one pool.
+    pub aqua_pools: Vec<(Vec<Address>, BytesN<32>)>,
     pub pool: Option<Address>,
     pub pool_assets: Vec<Address>,
     pub admin: Address,
@@ -175,8 +150,8 @@ pub struct Target {
     pub dataset: BytesN<32>,
     pub holdings: BytesN<32>,
     pub assets: Vec<Address>,
-    pub weights: Vec<u32>, // total spot plus supply weights; XLM includes its buffer
-    pub yield_bps: u32,    // fraction of residual reserve, <= 1,000 bps
+    pub weights: Vec<i32>, // net weights: spot plus supply plus collateral less debt; XLM includes its buffer
+    pub yield_bps: u32,    // share of the residual supplied to Blend, <= 1,000 bps
     pub equity: i128,
     pub supply: i128,
 }

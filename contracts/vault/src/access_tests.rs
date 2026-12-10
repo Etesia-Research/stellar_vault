@@ -295,7 +295,8 @@ fn a_role_change_needs_the_admin_and_the_new_holder() {
 }
 
 #[test]
-fn the_upgrade_authority_is_the_stored_admin_and_follows_a_role_change() {
+fn the_upgrade_authority_is_the_stored_admin_follows_a_role_change_and_answers_on_every_stored_schema(
+) {
     let f = Fixture::new(false, false);
     let (e, c) = (&f.e, f.client());
     assert_eq!(c.authority(), f.admin);
@@ -307,6 +308,12 @@ fn the_upgrade_authority_is_the_stored_admin_and_follows_a_role_change() {
     let wasm = e.deployer().upload_contract_wasm(VAULT_WASM);
     e.mock_auths(&[]);
     assert_eq!(c.authority(), admin);
+    // While a migration is pending, and when the stored schema is ahead of the code.
+    for schema in [SCHEMA - 1, SCHEMA + 1] {
+        set_schema(&f, schema);
+        assert_eq!(c.authority(), admin);
+    }
+    set_schema(&f, SCHEMA);
     let calls = calls(&f, &BytesN::from_array(e, &[0; 32]), &wasm);
     for name in ["upgrade", "lock", "migrate", "configure"] {
         let args = args(&calls, name);
