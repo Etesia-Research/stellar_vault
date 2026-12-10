@@ -148,13 +148,15 @@ def error_code(text):
 
 
 class Run:
-    def __init__(self, node, profile, build, label, exits=False, out=None, dfx=False, killswitch=False, flatten=False):
+    def __init__(self, node, profile, build, label, exits=False, out=None, dfx=False, killswitch=False, flatten=False,
+                 dfx_fee_bps=defindex.VAULT_FEE_BPS):
         self.n = n = Node(node)
         self.profile = profile
         self.build = VAULT / build
         self.label = label
         self.exits = exits
         self.dfx_flag = dfx
+        self.dfx_fee_bps = dfx_fee_bps
         self.stage2 = exits or dfx or killswitch or flatten
         self.with_dfx = (profile == 'revision' and not self.stage2) or dfx
         self.killswitch = killswitch
@@ -238,7 +240,8 @@ class Run:
             # Revision --dfx: the adapter's bind is a measured row (Run.adapter_rows), not part of the deployment.
             bind_row = self.profile == 'revision' and self.dfx_flag
             self.d = defindex.deploy_defindex(n, t['USDC'], self.vault, self.build / 'etesia_defindex_adapter.wasm', roles,
-                                              self.stack['soroswap']['router'], etesia_admin=ROOT, bind=not bind_row)
+                                              self.stack['soroswap']['router'], etesia_admin=ROOT, bind=not bind_row,
+                                              vault_fee_bps=self.dfx_fee_bps)
             self.unmeasured.append({'what': 'DeFindex: user and role identities, trustlines, user funded with 10,000 USDC, factory deploy, '
                                             'vault code upload, adapter deploy, create_defindex_vault' + ('' if bind_row else ', adapter bind'), **{
                                                 k: self.d[k] for k in ('factory', 'vault', 'adapter')}})
@@ -1246,13 +1249,15 @@ class Run:
         self.dfx_fee[name] = {'before': before, 'calls': counts, 'state_after_defindex': rec['state_after'].get('defindex'),
                               'fee_receiver_usdc': int(n.invoke(self.tokens['USDC'], 'balance', id=d['role_addresses']['fee_receiver'])),
                               'defindex_receiver_usdc': int(n.invoke(self.tokens['USDC'], 'balance', id=d['role_addresses']['defindex_receiver']))}
-        print('  ', name, 'report before', before['report'], 'calls', self.rows[-1]['call_counts'], flush=True)
+        self.dfx_fee[name]['dfees_event_sent'] = any(e['topics'][1:2] == [{'symbol': 'dfees'}] for e in counts['defindex_events'])
+        print('  ', name, 'report before', before['report'], 'calls', self.rows[-1]['call_counts'], 'dfees',
+              self.dfx_fee[name]['dfees_event_sent'], flush=True)
         return rec
 
     def dfx_fee_steps(self):
         """Revision, after dfx-rescue-bound: spot refilled (`setup-refill`, the drain + 1,100 USDC); NAV raised
-        (`setup-nav-rise-1`, unmeasured); `dfx-rescue-fee`, a rescue that locks and distributes a DeFindex fee (vault fee
-        2,000 bps); the strategy unpaused and idle reinvested; NAV raised again; `dfx-unwind-fee`, an Unwind of 300 USDC
+        (`setup-nav-rise-1`, unmeasured); `dfx-rescue-fee`, a rescue after that gain, which locks and distributes a DeFindex
+        fee when the run's vault fee (`--dfx-fee-bps`, default 2,000) is above 0; the same names and steps at a fee of 0; the strategy unpaused and idle reinvested; NAV raised again; `dfx-unwind-fee`, an Unwind of 300 USDC
         that does the same. Then the call counts of the earlier `dfx-rescue` and `dfx-unwind` from their transactions."""
         n, d = self.n, self.d
         self.dfx_fee = {'vault_fee_bps': d['vault_fee_bps'], 'defindex_fee_bps': d['defindex_fee_bps']}
@@ -1270,12 +1275,14 @@ class Run:
         return [('setup-refill', lambda: self.deposit('setup-refill', self.drained + 1_100 * S)),
                 ('setup-nav-rise-1', lambda: self.nav_rise('setup-nav-rise-1')),
                 ('dfx-rescue-fee', lambda: self.fee_row('dfx-rescue-fee', defindex.rescue(d),
-                                                        'NAV raised since the last DeFindex report, vault fee 2,000 bps: the rescue locks and distributes a fee')),
+                                                        f'NAV raised since the last DeFindex report, vault fee {d["vault_fee_bps"]:,} bps: the rescue '
+                                                        + ('locks and distributes a fee' if d['vault_fee_bps'] else 'locks no fee'))),
                 ('setup-dfx-unpause-2', lambda: unpause('setup-dfx-unpause-2')),
                 ('setup-dfx-reinvest-2', lambda: self.dfx('setup-dfx-reinvest-2', defindex.rebalance_invest(d, defindex.managed(n, d)['idle']))),
                 ('setup-nav-rise-2', lambda: self.nav_rise('setup-nav-rise-2')),
                 ('dfx-unwind-fee', lambda: self.fee_row('dfx-unwind-fee', defindex.rebalance_unwind(d, 300 * S),
-                                                        'NAV raised since the last DeFindex report: the Unwind of 300 USDC locks and distributes a fee')),
+                                                        f'NAV raised since the last DeFindex report, vault fee {d["vault_fee_bps"]:,} bps: the Unwind of 300 USDC '
+                                                        + ('locks and distributes a fee' if d['vault_fee_bps'] else 'locks no fee'))),
                 ('record-call-counts', earlier_counts)]
 
     def revision_killswitch_steps(self):
@@ -1627,7 +1634,7 @@ class Run:
             'unmeasured_transactions': self.unmeasured,
             'harvest': getattr(self, 'harvest_check', None), 'price_moves': self.price_moves or None,
             'auctions': getattr(self, 'auctions', None), 'flatten_size': getattr(self, 'flatten_size', None), 'flatten_variant': getattr(self, 'flatten_record', None), 'rule_rows': self.rule_rows or None, 'max_withdraw': getattr(self, 'max_withdraw_check', None), 'rescue_bound': getattr(self, 'rescue_bound', None),
-            'dfx_fee': getattr(self, 'dfx_fee', None), 'adapter_rows': getattr(self, 'adapter_record', None),
+            'dfx_vault_fee_bps': self.d['vault_fee_bps'] if self.d else None, 'dfx_fee': getattr(self, 'dfx_fee', None), 'adapter_rows': getattr(self, 'adapter_record', None),
             'stopped': stopped, 'rows': self.rows}
         (self.out / 'run.json').write_text(json.dumps(record, indent=1) + '\n')
 
@@ -1646,10 +1653,13 @@ def main():
                    'rows without and with an auction, after the opens')
     p.add_argument('--flatten', action='store_true', help='release1: no XLM buy, debt above spot XLM, the full flatten (Run.flatten_steps); '
                    'revision: the full flatten over each venue, and with an auction (Run.revision_flatten_steps)')
+    p.add_argument('--dfx-fee-bps', type=int, default=defindex.VAULT_FEE_BPS,
+                   help='revision --dfx only: the DeFindex vault fee in bps at create_defindex_vault (default %(default)s)')
     p.add_argument('--out', help='run folder (default EVIDENCE/runs/<label>/<profile>)')
     a = p.parse_args()
     assert a.exits + a.dfx + a.killswitch + a.flatten <= 1
-    run = Run(a.node, a.profile, a.build, a.label, a.exits, a.out, a.dfx, a.killswitch, a.flatten)
+    assert a.dfx_fee_bps == defindex.VAULT_FEE_BPS or (a.profile == 'revision' and a.dfx), '--dfx-fee-bps: revision --dfx only'
+    run = Run(a.node, a.profile, a.build, a.label, a.exits, a.out, a.dfx, a.killswitch, a.flatten, a.dfx_fee_bps)
     stopped = None
     try:
         run.deploy()

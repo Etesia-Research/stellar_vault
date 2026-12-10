@@ -51,13 +51,14 @@ def trust_usdc(n, usdc, identity):
         n.command(['tx', 'new', 'change-trust', '--source', identity, '--line', name, '--network', 'local'])
 
 
-def deploy_defindex(n, usdc, etesia_vault, adapter_wasm, roles, soroswap_router, etesia_admin=ROOT, bind=True):
+def deploy_defindex(n, usdc, etesia_vault, adapter_wasm, roles, soroswap_router, etesia_admin=ROOT, bind=True,
+                    vault_fee_bps=VAULT_FEE_BPS):
     """Upload the pinned DeFindex vault code, deploy the pinned factory configured as mainnet's (fee 5,000 bps, the
     receiver a local identity), deploy the adapter over `etesia_vault`, create the DeFindex vault through the factory
     (upgradable, USDC with the adapter as its only strategy, the four roles), bind the adapter to it (signed by
     `etesia_admin`, the Etesia vault's admin). The fee receivers get a USDC trustline. Returns every address, role
     (identity and address) and code hash. With `bind` false the adapter is left unbound (`bound` false): the caller
-    sends `bind`."""
+    sends `bind`. `vault_fee_bps`: the DeFindex vault's own fee on gains (`vault_fee` of create_defindex_vault)."""
     facts = mainnet_factory()
     assert sha256(FACTORY_WASM) == facts['factory_wasm_hash'] and sha256(VAULT_WASM) == facts['vault_wasm_hash']
     names = {k: roles[k] for k in (*ROLE_IDS, 'defindex_receiver')}
@@ -75,14 +76,14 @@ def deploy_defindex(n, usdc, etesia_vault, adapter_wasm, roles, soroswap_router,
     assert n.invoke(adapter, 'asset') == usdc
     assets = [{'address': usdc, 'strategies': [{'address': adapter, 'name': STRATEGY_NAME, 'paused': False}]}]
     role_map = {str(i): addresses[k] for k, i in ROLE_IDS.items()}
-    vault = n.invoke(factory, 'create_defindex_vault', roles=role_map, vault_fee=VAULT_FEE_BPS, assets=assets,
+    vault = n.invoke(factory, 'create_defindex_vault', roles=role_map, vault_fee=vault_fee_bps, assets=assets,
                      soroswap_router=soroswap_router, name_symbol={'name': 'Etesia', 'symbol': 'dfETS'}, upgradable='true')
     if bind:
         n.invoke(adapter, 'bind', _source=etesia_admin, parent=vault)
     assert n.invoke(vault, 'get_manager') == addresses['manager']
     return {'factory': factory, 'vault': vault, 'adapter': adapter, 'usdc': usdc, 'etesia_vault': etesia_vault,
             'soroswap_router': soroswap_router, 'roles': names, 'role_addresses': addresses, 'role_map': role_map,
-            'vault_fee_bps': VAULT_FEE_BPS, 'defindex_fee_bps': facts['defindex_fee'], 'factory_admin': n.root,
+            'vault_fee_bps': vault_fee_bps, 'defindex_fee_bps': facts['defindex_fee'], 'factory_admin': n.root,
             'etesia_admin': etesia_admin, 'bound': bind, 'create_args': {'assets': assets, 'upgradable': True},
             'code': {'factory': {'file': FACTORY_WASM.name, 'sha256': sha256(FACTORY_WASM)},
                      'vault': {'file': VAULT_WASM.name, 'sha256': vault_hash},
