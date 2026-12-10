@@ -1,4 +1,5 @@
 use crate::{
+    blend::PoolClient,
     pricing,
     storage::{self, Key},
     types::*,
@@ -20,9 +21,16 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
     {
         panic_with_error!(e, Error::Invalid);
     }
+    // With `borrowing` off a release and the health read refuse: it is not switched off with a position open.
+    if let (true, false, Some(pool)) = (old.borrowing, new.borrowing, &old.pool) {
+        let p = PoolClient::new(e, pool).get_positions(&e.current_contract_address());
+        if !p.collateral.is_empty() || !p.liabilities.is_empty() {
+            panic_with_error!(e, Error::Invalid);
+        }
+    }
     if new.assets != old.assets || new.pool != old.pool || new.pool_assets != old.pool_assets {
         // Unclaimed rewards are not a position: they do not block a change.
-        for h in pricing::holdings(e, false).iter() {
+        for h in pricing::holdings(e).iter() {
             let kept = new.assets.iter().any(|a| a.address == h.asset);
             let pooled = new.pool == old.pool && new.pool_assets.contains(&h.asset);
             if (!kept && h.spot != 0)
@@ -103,7 +111,10 @@ impl Vault {
                     config.max_health_bps.into(),
                 );
                 e.storage().instance().remove(&Key::Target);
-                Config::from_val(&e, old.as_val())
+                let old = Config::from_val(&e, old.as_val());
+                // `rewrite` reads the holdings, which decode the stored `Config`.
+                e.storage().instance().set(&Key::Config, &old);
+                old
             } else {
                 storage::config(&e)
             };
@@ -132,5 +143,9 @@ impl Vault {
     // Ungated: the address that may upgrade, which `upgrade` reads the same way on every stored schema.
     pub fn authority(e: Env) -> Address {
         storage::admin(&e)
+    }
+    pub fn executor(e: Env) -> Address {
+        storage::ready(&e);
+        storage::config(&e).executor
     }
 }

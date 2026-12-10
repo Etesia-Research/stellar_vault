@@ -120,14 +120,15 @@ fn validate(e: &Env, config: &Config) {
         }
     }
 }
-fn enter_flow(e: &Env, issue: bool) -> (i128, State) {
+fn enter_flow(e: &Env, prices: &mut Prices, issue: bool) -> (i128, State, Vec<Holding>) {
     storage::enter(e);
     if issue && storage::state(e).paused {
         panic_with_error!(e, Error::Paused);
     }
-    let a = pricing::positive_equity(e, &mut Prices::new(e));
+    let held = pricing::holdings(e);
+    let a = pricing::positive_equity_of(e, prices, &held);
     let s = fees::settle(e, Some(a), false);
-    (a, s)
+    (a, s, held)
 }
 fn check_deadline(e: &Env, deadline: u64) {
     if deadline < e.ledger().timestamp() {
@@ -158,7 +159,30 @@ fn issue(e: &Env, assets: i128, shares: i128, receiver: Address, from: Address, 
     flow_event(e, true, operator, from, receiver, assets, shares);
     storage::leave(e);
 }
-fn exit(e: &Env, assets: i128, shares: i128, receiver: Address, owner: Address, operator: Address) {
+/// Debt on the vault's marks.
+fn debt_of(e: &Env, prices: &mut Prices, held: &Vec<Holding>) -> i128 {
+    let mut debt = 0;
+    for h in held.iter() {
+        debt = add(
+            e,
+            debt,
+            execution::mark_value(e, prices, &h.asset, h.debt, true),
+        );
+    }
+    debt
+}
+/// Withdraw and redeem (9.1). `held` is what `enter_flow` valued with `prices`.
+#[allow(clippy::too_many_arguments)]
+fn exit(
+    e: &Env,
+    prices: &mut Prices,
+    held: &Vec<Holding>,
+    assets: i128,
+    shares: i128,
+    receiver: Address,
+    owner: Address,
+    operator: Address,
+) {
     positive(e, assets);
     positive(e, shares);
     operator.require_auth();
@@ -167,15 +191,14 @@ fn exit(e: &Env, assets: i128, shares: i128, receiver: Address, owner: Address, 
     if receiver == e.current_contract_address() {
         panic_with_error!(e, Error::Invalid);
     }
-    if pricing::spot(e, &c.usdc) < assets {
-        panic_with_error!(e, Error::Liquidity);
-    }
-    // Leveraged exits require the explicit exposure unwind before paying USDC.
-    if pricing::holdings(e, true)
-        .iter()
-        .any(|h| h.debt != 0 || h.collateral != 0)
-    {
-        panic_with_error!(e, Error::ExternalClaim);
+    // Spot USDC short of the payout is released from the USDC collateral in one pool request. It is not a plan leg:
+    // no turnover, no `max_leg_bps`.
+    let usdc = held.iter().find(|h| h.asset == c.usdc).unwrap();
+    if usdc.spot < assets {
+        if add(e, usdc.spot, usdc.collateral) < assets {
+            panic_with_error!(e, Error::Liquidity);
+        }
+        execution::pool_action(e, 3, &c.usdc, assets - usdc.spot, true);
     }
     let mut s = storage::state(e);
     s.performance_dust = mul_div(e, s.performance_dust, s.supply - shares, s.supply, false);
@@ -184,6 +207,21 @@ fn exit(e: &Env, assets: i128, shares: i128, receiver: Address, owner: Address, 
     token::burn(e, &owner, shares);
     TokenClient::new(e, &c.usdc).transfer(&e.current_contract_address(), &receiver, &assets);
     flow_event(e, false, operator, owner, receiver, assets, shares);
+    // While debt is open, the state left keeps the debt bound on the vault's marks and the health floor on the pool's
+    // oracle, whether or not collateral was released.
+    if held.iter().any(|h| h.debt > 0) {
+        let left = pricing::holdings(e);
+        let equity =
+            pricing::equity_of(e, prices, &left).unwrap_or_else(|err| panic_with_error!(e, err));
+        let (collateral, debt) = blend::health(e);
+        if equity <= 0
+            || debt_of(e, prices, &left)
+                > mul_div(e, equity, i128::from(c.max_debt_bps), BPS, false)
+            || (debt > 0 && mul_div(e, collateral, BPS, debt, false) < i128::from(c.min_health_bps))
+        {
+            panic_with_error!(e, Error::Liquidity);
+        }
+    }
     storage::leave(e);
 }
 fn to_shares(e: &Env, prices: &mut Prices, assets: i128) -> i128 {
@@ -208,18 +246,54 @@ fn max_deposit_of(e: &Env, prices: &mut Prices, receiver: &Address) -> i128 {
         MAX_AMOUNT / SHARE_MULTIPLIER
     }
 }
+/// The owner's claim, bounded by spot USDC plus the collateral that can be released and, while debt is open, by the
+/// debt bound on the equity left (9.2): a withdraw of the result passes in the same ledger state.
 fn max_withdraw_of(e: &Env, prices: &mut Prices, owner: &Address) -> i128 {
-    if *owner == e.current_contract_address()
-        || pricing::equity_result(e, prices)
-            .map(|a| a <= 0)
-            .unwrap_or(true)
-        || pricing::holdings(e, true)
-            .iter()
-            .any(|h| h.debt > 0 || h.collateral > 0)
-    {
+    if *owner == e.current_contract_address() {
         return 0;
     }
-    to_assets(e, prices, storage::balance(e, owner)).min(Vault::liquid_assets(e.clone()))
+    let held = pricing::holdings(e);
+    let a = match pricing::equity_of(e, prices, &held) {
+        Ok(a) if a > 0 => a,
+        _ => return 0,
+    };
+    let c = storage::config(e);
+    let debt = debt_of(e, prices, &held);
+    // A release is refused while `borrowing` is off, and so is the health read while debt is open.
+    if debt > 0 && (c.max_debt_bps == 0 || !c.borrowing) {
+        return 0;
+    }
+    let usdc = held.iter().find(|h| h.asset == c.usdc).unwrap();
+    let collateral = if c.borrowing { usdc.collateral } else { 0 };
+    let Some((release, unit)) = blend::releasable(e, collateral, debt > 0) else {
+        return 0;
+    };
+    let claim = mul_div(
+        e,
+        storage::balance(e, owner),
+        a,
+        fees::preview(e, a).supply,
+        false,
+    );
+    // An open liquidation auction refuses every collateral withdrawal (pool/src/pool/submit.rs:170-177). Read only when
+    // a release would be counted; the pool's read of an absent auction traps, which a `try_` call returns.
+    let release = if debt > 0
+        && release > 0
+        && claim > usdc.spot
+        && blend::PoolClient::new(e, &c.pool.clone().unwrap())
+            .try_get_auction(&0, &e.current_contract_address())
+            .is_ok()
+    {
+        0
+    } else {
+        release
+    };
+    let mut max = claim.min(add(e, usdc.spot, release));
+    if debt > 0 {
+        // Equity left is at least equity - payout - unit, and must be at least ceil(debt x 10,000 / max_debt_bps).
+        max = max.min(a - mul_div(e, debt, BPS, i128::from(c.max_debt_bps), true) - unit);
+    }
+    max.max(0)
 }
 
 #[contractimpl]
@@ -282,7 +356,7 @@ impl Vault {
     }
     pub fn holdings(e: Env) -> Vec<Holding> {
         storage::ready(&e);
-        pricing::holdings(&e, true)
+        pricing::holdings(&e)
     }
     pub fn query_asset(e: Env) -> Address {
         storage::ready(&e);
@@ -358,13 +432,13 @@ impl Vault {
         storage::leave(&e);
     }
     pub fn burn(e: Env, from: Address, amount: i128) {
-        enter_flow(&e, false);
+        enter_flow(&e, &mut Prices::new(&e), false);
         from.require_auth();
         token::burn(&e, &from, amount);
         storage::leave(&e);
     }
     pub fn burn_from(e: Env, spender: Address, from: Address, amount: i128) {
-        enter_flow(&e, false);
+        enter_flow(&e, &mut Prices::new(&e), false);
         spender.require_auth();
         nonnegative(&e, amount);
         storage::spend(&e, &from, &spender, amount);
@@ -452,7 +526,7 @@ impl Vault {
         check_deadline(&e, deadline);
         positive(&e, assets);
         positive(&e, min_shares);
-        let (a, s) = enter_flow(&e, true);
+        let (a, s, _) = enter_flow(&e, &mut Prices::new(&e), true);
         let shares = mul_div(&e, assets, s.supply, a, false);
         if shares < min_shares {
             panic_with_error!(&e, Error::Slippage);
@@ -475,7 +549,7 @@ impl Vault {
         check_deadline(&e, deadline);
         positive(&e, shares);
         nonnegative(&e, max_assets);
-        let (a, s) = enter_flow(&e, true);
+        let (a, s, _) = enter_flow(&e, &mut Prices::new(&e), true);
         let assets = mul_div(&e, shares, a, s.supply, true);
         if assets > max_assets {
             panic_with_error!(&e, Error::Slippage);
@@ -504,12 +578,22 @@ impl Vault {
         check_deadline(&e, deadline);
         positive(&e, assets);
         nonnegative(&e, max_shares);
-        let (a, s) = enter_flow(&e, false);
+        let mut prices = Prices::new(&e);
+        let (a, s, held) = enter_flow(&e, &mut prices, false);
         let shares = mul_div(&e, assets, s.supply, a, true);
         if shares > max_shares {
             panic_with_error!(&e, Error::Slippage);
         }
-        exit(&e, assets, shares, receiver, owner, operator);
+        exit(
+            &e,
+            &mut prices,
+            &held,
+            assets,
+            shares,
+            receiver,
+            owner,
+            operator,
+        );
         shares
     }
     pub fn redeem(
@@ -533,12 +617,22 @@ impl Vault {
         check_deadline(&e, deadline);
         positive(&e, shares);
         nonnegative(&e, min_assets);
-        let (a, s) = enter_flow(&e, false);
+        let mut prices = Prices::new(&e);
+        let (a, s, held) = enter_flow(&e, &mut prices, false);
         let assets = mul_div(&e, shares, a, s.supply, false);
         if assets < min_assets {
             panic_with_error!(&e, Error::Slippage);
         }
-        exit(&e, assets, shares, receiver, owner, operator);
+        exit(
+            &e,
+            &mut prices,
+            &held,
+            assets,
+            shares,
+            receiver,
+            owner,
+            operator,
+        );
         assets
     }
     pub fn collect_fees(e: Env) -> State {
@@ -649,7 +743,11 @@ impl Vault {
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod blend_exit_tests;
+#[cfg(test)]
 mod configure_tests;
+#[cfg(test)]
+mod exit_tests;
 #[cfg(test)]
 mod soroswap_tests;
 #[cfg(test)]
@@ -658,6 +756,8 @@ mod target_tests;
 mod tests;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
+#[cfg(test)]
+mod unwind_tests;
 #[cfg(test)]
 mod upgrade_tests;
 #[cfg(test)]

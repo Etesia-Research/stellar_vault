@@ -1,3 +1,9 @@
+//! The configuration writer (`configure`, `migrate`), the schema gate and `lock`, on the native vault; where a pool is
+//! configured it is the pool double (`PoolFixture`).
+//!
+//! Storage written directly, not reached through the vault: the vault's positions in the pool double
+//! (`Fixture::positions`), the double's reserve list and its pending-reward (emission) records, which the vault no
+//! longer reads; and the vault's stored schema (`set_schema`), to stand for a migration pending.
 extern crate std;
 use crate::{
     storage::Key,
@@ -99,6 +105,7 @@ pub(super) fn calls(
         ("locked", none()),
         ("schema_version", none()),
         ("authority", none()),
+        ("executor", none()),
         ("publish_target", (f.target(0),).into_val(e)),
         ("execute", (plan,).into_val(e)),
         ("unwind", (actions, 0u64, u64::MAX).into_val(e)),
@@ -465,8 +472,58 @@ fn one_configure_removes_an_asset_together_with_the_aqua_pools_entry_that_names_
 }
 
 #[test]
+fn borrowing_is_not_switched_off_while_collateral_or_debt_is_open() {
+    // On the pool double, so that debt can stand alone: collateral on USDC (index 0), debt on XLM (index 1).
+    let open = SEED_ASSETS / 10;
+    for (supply, collateral, debt, refused) in [
+        (0, open, 0, true),
+        (0, 0, open, true),
+        (0, open, open, true),
+        (open, 0, 0, false),
+        (0, 0, 0, false),
+    ] {
+        for migration in [false, true] {
+            let f = Fixture::new(true, true);
+            let c = f.client();
+            f.positions(supply, collateral, debt);
+            // Read in the vault's storage: the views revert while a migration is pending.
+            let stored = || {
+                f.e.as_contract(&f.vault, || {
+                    (crate::storage::config(&f.e), crate::storage::state(&f.e))
+                })
+            };
+            let (on, state) = stored();
+            let mut off = on.clone();
+            off.borrowing = false;
+            let r = if migration {
+                set_schema(&f, 0);
+                migrate(&f, &off)
+            } else {
+                configure(&f, &off)
+            };
+            let case = (supply, collateral, debt, migration);
+            if refused {
+                assert_eq!(r, Err(Error::Invalid.into()), "{case:?}");
+                assert_eq!(stored(), (on, state), "{case:?}");
+            } else {
+                assert_eq!(r, Ok(()), "{case:?}");
+                assert_eq!(c.config(), off, "{case:?}");
+            }
+        }
+    }
+    // `borrowing` true to true, with collateral and debt open: applies, and reads no position.
+    let f = Fixture::new(true, true);
+    f.positions(0, open, open);
+    let mut config = f.client().config();
+    config.max_slippage_bps = 50;
+    assert_eq!(configure(&f, &config), Ok(()));
+    assert!(crate::testutils::invoked(&f.e, &f.pool).is_empty());
+    assert_eq!(f.client().config(), config);
+}
+
+#[test]
 fn a_pending_reward_does_not_block_configure_or_migrate() {
-    use crate::blend::{ReserveEmissionData, UserEmissionData};
+    use crate::testutils::{ReserveEmissionData, UserEmissionData};
     let f = Fixture::new(true, false);
     let (e, c) = (&f.e, f.client());
     // A supply position on USDC with an unclaimed reward on it, as in the reward test of `tests.rs`.
@@ -489,7 +546,7 @@ fn a_pending_reward_does_not_block_configure_or_migrate() {
             },
         );
     });
-    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
+    let total = c.total_assets();
     // The position still refuses a change of its pool, as `Invalid` and not as `Rewards`.
     let old = c.config();
     for new in pool_changes(&f, &f.usdc) {
@@ -504,7 +561,7 @@ fn a_pending_reward_does_not_block_configure_or_migrate() {
     set_schema(&f, 0);
     assert_eq!(migrate(&f, &shrunk), Ok(()));
     assert_eq!(c.config(), shrunk);
-    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
+    assert_eq!(c.total_assets(), total);
 }
 
 #[test]

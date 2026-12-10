@@ -22,6 +22,8 @@ import urllib.request
 from node import CLI, environment, folder
 
 ROOT = 'local-root'
+CAPTIVE_404 = 'could not query captive core'
+SIGNED = re.compile(r'Signing transaction|Transaction hash')
 METRICS = ('cpu_insn', 'mem_byte', 'read_entry', 'write_entry', 'ledger_read_byte', 'ledger_write_byte',
            'read_key_byte', 'write_key_byte', 'read_data_byte', 'write_data_byte', 'read_code_byte',
            'write_code_byte', 'emit_event', 'emit_event_byte', 'max_rw_key_byte', 'max_rw_data_byte',
@@ -72,9 +74,14 @@ class Node:
         assert self.rpc('getNetwork')['passphrase'] == self.info['passphrase'], 'RPC is not this local node'
 
     def run(self, args, stdin=None):
-        """`stellar <args>` with this node's config dir; the completed process, whatever its exit code."""
-        return subprocess.run([CLI, '--config-dir', self.info['config_dir'], *args], text=True, capture_output=True,
-                              input=stdin, env=environment(self.data), cwd='/')  # see node.cli
+        """`stellar <args>` with this node's config dir; the completed process, whatever its exit code. Run again (up to 5
+        times) when the RPC answered with its transient 'could not query captive core ... (404)' before anything was signed."""
+        for attempt in range(1, 6):
+            result = subprocess.run([CLI, '--config-dir', self.info['config_dir'], *args], text=True, capture_output=True,
+                                    input=stdin, env=environment(self.data), cwd='/')  # see node.cli
+            if not (result.returncode and CAPTIVE_404 in result.stderr and not SIGNED.search(result.stderr)) or attempt == 5:
+                return result
+            time.sleep(3)
 
     def command(self, args, stdin=None):
         result = self.run(args, stdin)

@@ -1,5 +1,5 @@
 use crate::{
-    blend::{PoolClient, Reserve},
+    blend::PoolClient,
     math::{add, mul_div, sub},
     storage,
     types::*,
@@ -61,51 +61,9 @@ pub fn spot(e: &Env, a: &Address) -> i128 {
     TokenClient::new(e, a).balance(&e.current_contract_address())
 }
 
-#[inline(never)]
-fn pending_reward(
-    e: &Env,
-    pool: &PoolClient,
-    r: &Reserve,
-    id: u32,
-    balance: i128,
-    total: i128,
-) -> i128 {
-    let Some(mut emission) = pool.get_reserve_emissions(&id) else {
-        return 0;
-    };
-    let time = e.ledger().timestamp().min(emission.expiration);
-    if time > emission.last_time && total > 0 {
-        emission.index = add(
-            e,
-            emission.index,
-            mul_div(
-                e,
-                i128::from(time - emission.last_time) * i128::from(emission.eps),
-                r.scalar,
-                total,
-                false,
-            ),
-        );
-    }
-    let user = pool.get_user_emissions(&e.current_contract_address(), &id);
-    let index = user.as_ref().map(|u| u.index).unwrap_or(0);
-    let accrued = user.map(|u| u.accrued).unwrap_or(0);
-    add(
-        e,
-        accrued,
-        mul_div(
-            e,
-            balance,
-            sub(e, emission.index, index),
-            r.scalar * 10_000_000,
-            false,
-        ),
-    )
-}
-
 /// A single authoritative position read. Blend get_reserve accrues to this ledger.
 #[inline(never)]
-pub fn holdings(e: &Env, require_rewards_realized: bool) -> Vec<Holding> {
+pub fn holdings(e: &Env) -> Vec<Holding> {
     let c = storage::config(e);
     let mut result = Vec::new(e);
     for a in c.assets.iter() {
@@ -136,19 +94,6 @@ pub fn holdings(e: &Env, require_rewards_realized: bool) -> Vec<Holding> {
             let b = positions.supply.get(i).unwrap_or(0);
             let collateral = positions.collateral.get(i).unwrap_or(0);
             let d = positions.liabilities.get(i).unwrap_or(0);
-            if require_rewards_realized
-                && (pending_reward(
-                    e,
-                    &pool,
-                    &r,
-                    i * 2 + 1,
-                    add(e, b, collateral),
-                    r.data.b_supply,
-                ) > 0
-                    || pending_reward(e, &pool, &r, i * 2, d, r.data.d_supply) > 0)
-            {
-                panic_with_error!(e, Error::Rewards);
-            }
             let idx = c.assets.iter().position(|a| a.address == address).unwrap() as u32;
             let mut h = result.get(idx).unwrap();
             h.supply = mul_div(e, b, r.data.b_rate, PRICE_SCALE, false);
@@ -173,7 +118,7 @@ pub fn holdings(e: &Env, require_rewards_realized: bool) -> Vec<Holding> {
 
 #[inline(never)]
 pub fn equity_result(e: &Env, prices: &mut Prices) -> Result<i128, Error> {
-    equity_of(e, prices, &holdings(e, true))
+    equity_of(e, prices, &holdings(e))
 }
 
 pub fn equity_of(e: &Env, prices: &mut Prices, holdings: &Vec<Holding>) -> Result<i128, Error> {
@@ -205,7 +150,11 @@ pub fn equity(e: &Env, prices: &mut Prices) -> i128 {
 }
 #[inline(never)]
 pub fn positive_equity(e: &Env, prices: &mut Prices) -> i128 {
-    let a = equity(e, prices);
+    positive_equity_of(e, prices, &holdings(e))
+}
+#[inline(never)]
+pub fn positive_equity_of(e: &Env, prices: &mut Prices, holdings: &Vec<Holding>) -> i128 {
+    let a = equity_of(e, prices, holdings).unwrap_or_else(|err| panic_with_error!(e, err));
     if a <= 0 {
         panic_with_error!(e, Error::Insolvent);
     }
@@ -213,7 +162,7 @@ pub fn positive_equity(e: &Env, prices: &mut Prices) -> i128 {
 }
 #[inline(never)]
 pub fn transferable(e: &Env) -> Vec<Holding> {
-    let h = holdings(e, true);
+    let h = holdings(e);
     if h.iter()
         .any(|h| h.supply != 0 || h.collateral != 0 || h.debt != 0)
     {

@@ -3,7 +3,7 @@
 extern crate std;
 use crate::{blend::*, types::*, Vault, VaultClient};
 use soroban_sdk::{
-    contract, contractimpl, map, symbol_short,
+    contract, contractimpl, contracttype, map, panic_with_error, symbol_short,
     testutils::{
         Address as _, AuthorizedFunction, AuthorizedInvocation, Ledger, MockAuth, MockAuthInvoke,
     },
@@ -25,15 +25,89 @@ impl OracleFixture {
         let OracleAsset::Stellar(a) = asset else {
             return None;
         };
+        // Set only by `Fixture::no_lastprice`: the oracle has no price for `a`.
+        if e.storage()
+            .instance()
+            .has(&(symbol_short!("nolast"), a.clone()))
+        {
+            return None;
+        }
         let m = Self::mark(e, a);
         Some(PriceData {
             price: m.price,
             timestamp: m.timestamp,
         })
     }
+    /// The decimals of `lastprice`, which the pinned Blend pool reads as its oracle's (pool/src/pool/pool.rs:102-110):
+    /// the marks' twelve.
+    pub fn decimals(_e: Env) -> u32 {
+        12
+    }
 }
+// Blend's emission records, which the vault no longer reads: the double still serves them.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct ReserveEmissionData {
+    pub expiration: u64,
+    pub eps: u64,
+    pub index: i128,
+    pub last_time: u64,
+}
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct UserEmissionData {
+    pub index: i128,
+    pub accrued: i128,
+}
+/// The pinned pool's refusals that the double models, with its error codes (pool/src/errors.rs).
+pub const INVALID_HF: u32 = 1205;
+pub const INVALID_UTIL_RATE: u32 = 1207;
+pub const MIN_COLLATERAL_NOT_MET: u32 = 1224;
 #[contract]
 pub struct PoolFixture;
+impl PoolFixture {
+    fn value(e: &Env, key: (Symbol, Address), default: i128) -> i128 {
+        e.storage().instance().get(&key).unwrap_or(default)
+    }
+    /// After a collateral withdrawal by a user with liabilities, the pool's health check
+    /// (pool/src/pool/submit.rs:186-195, health_factor.rs), on the oracle's `lastprice` with a scalar of 10^7.
+    fn check_health(e: &Env, p: &Positions) {
+        use crate::math::mul_div;
+        if p.liabilities.is_empty() {
+            return;
+        }
+        let config = Self::get_config(e.clone());
+        let oracle = HealthOracleClient::new(e, &config.oracle);
+        let (mut collateral, mut liability) = (0, 0);
+        for (i, asset) in Self::get_reserve_list(e.clone()).iter().enumerate() {
+            let b = p.collateral.get(i as u32).unwrap_or(0);
+            let d = p.liabilities.get(i as u32).unwrap_or(0);
+            if b == 0 && d == 0 {
+                continue;
+            }
+            let r = Self::get_reserve(e.clone(), asset.clone());
+            let price = oracle
+                .lastprice(&OracleAsset::Stellar(asset))
+                .unwrap()
+                .price;
+            let b = mul_div(e, b, r.data.b_rate, PRICE_SCALE, false);
+            let b = mul_div(e, b, i128::from(r.config.c_factor), 10_000_000, false);
+            collateral += mul_div(e, price, b, r.scalar, false);
+            let d = mul_div(e, d, r.data.d_rate, PRICE_SCALE, true);
+            let d = mul_div(e, d, 10_000_000, i128::from(r.config.l_factor), true);
+            liability += mul_div(e, price, d, r.scalar, true);
+        }
+        if mul_div(e, collateral, 10_000_000, liability, false) < 10_000_100 {
+            panic_with_error!(e, soroban_sdk::Error::from_contract_error(INVALID_HF));
+        }
+        if collateral < config.min_collateral {
+            panic_with_error!(
+                e,
+                soroban_sdk::Error::from_contract_error(MIN_COLLATERAL_NOT_MET)
+            );
+        }
+    }
+}
 #[contractimpl]
 impl PoolFixture {
     pub fn __constructor(e: Env, assets: Vec<Address>, oracle: Address) {
@@ -51,7 +125,11 @@ impl PoolFixture {
                 .instance()
                 .get(&symbol_short!("oracle"))
                 .unwrap(),
-            min_collateral: 1,
+            min_collateral: e
+                .storage()
+                .instance()
+                .get(&symbol_short!("mincoll"))
+                .unwrap_or(1),
             bstop_rate: 0,
             status: 0,
             max_positions: 7,
@@ -77,12 +155,13 @@ impl PoolFixture {
             .get(&(symbol_short!("drate"), asset.clone()))
             .unwrap_or(PRICE_SCALE);
         Reserve {
-            asset,
+            asset: asset.clone(),
             scalar: 10_000_000,
             config: ReserveConfig {
                 index,
                 decimals: 7,
-                c_factor: 8_000_000,
+                c_factor: Self::value(&e, (symbol_short!("cfactor"), asset.clone()), 8_000_000)
+                    as u32,
                 l_factor: 8_000_000,
                 util: 7_500_000,
                 max_util: 9_500_000,
@@ -98,8 +177,16 @@ impl PoolFixture {
                 b_rate,
                 d_rate,
                 ir_mod: 10_000_000,
-                b_supply: 100_000_000_000,
-                d_supply: 50_000_000_000,
+                b_supply: Self::value(
+                    &e,
+                    (symbol_short!("bsupply"), asset.clone()),
+                    100_000_000_000,
+                ),
+                d_supply: Self::value(
+                    &e,
+                    (symbol_short!("dsupply"), asset.clone()),
+                    50_000_000_000,
+                ),
                 backstop_credit: 0,
                 last_time: e.ledger().timestamp(),
             },
@@ -164,6 +251,7 @@ impl PoolFixture {
             .get(&symbol_short!("frozen"))
             .unwrap_or(false));
         let mut p = Self::get_positions(e.clone(), from.clone());
+        let mut released = false;
         for r in requests.iter() {
             let reserve = Self::get_reserve(e.clone(), r.address.clone());
             let i = reserve.config.index;
@@ -199,11 +287,48 @@ impl PoolFixture {
             } else {
                 map.set(i, next);
             }
+            // b-tokens are minted and burnt on the reserve's supply; a collateral withdrawal must leave its utilisation
+            // below 100% (pool/src/pool/actions.rs:379, reserve.rs:113-140).
+            if r.request_type <= 3 {
+                let b_supply = reserve.data.b_supply
+                    + if r.request_type % 2 == 0 {
+                        shares
+                    } else {
+                        -shares
+                    };
+                e.storage()
+                    .instance()
+                    .set(&(symbol_short!("bsupply"), r.address.clone()), &b_supply);
+                let supply =
+                    crate::math::mul_div(&e, b_supply, reserve.data.b_rate, PRICE_SCALE, false);
+                let liabilities = crate::math::mul_div(
+                    &e,
+                    reserve.data.d_supply,
+                    reserve.data.d_rate,
+                    PRICE_SCALE,
+                    true,
+                );
+                if r.request_type == 3
+                    && liabilities > 0
+                    && (liabilities >= supply
+                        || crate::math::mul_div(&e, liabilities, 10_000_000, supply, true)
+                            >= 10_000_000)
+                {
+                    panic_with_error!(
+                        &e,
+                        soroban_sdk::Error::from_contract_error(INVALID_UTIL_RATE)
+                    );
+                }
+                released |= r.request_type == 3;
+            }
             if matches!(r.request_type, 0 | 2 | 5) {
                 token.transfer(&spender, e.current_contract_address(), &amount);
             } else {
                 token.transfer(&e.current_contract_address(), &to, &amount);
             }
+        }
+        if released {
+            Self::check_health(&e, &p);
         }
         e.storage().persistent().set(&from, &p);
         p
@@ -376,8 +501,217 @@ pub fn invoked(
     out
 }
 
+/// Test code: the pinned Blend v2 binaries of `fixtures/wasm/`, with their interfaces read from the binaries.
+#[allow(clippy::too_many_arguments)]
+pub mod pinned {
+    pub mod pool {
+        soroban_sdk::contractimport!(file = "../../fixtures/wasm/blend_pool_a41fc53d.wasm");
+    }
+    pub mod factory {
+        soroban_sdk::contractimport!(file = "../../fixtures/wasm/blend_pool_factory_31328050.wasm");
+    }
+    pub mod backstop {
+        soroban_sdk::contractimport!(file = "../../fixtures/wasm/blend_backstop_c1f4502a.wasm");
+    }
+    pub mod comet {
+        soroban_sdk::contractimport!(file = "../../fixtures/wasm/comet_pool_d735c339.wasm");
+    }
+}
+/// The Blend accounts and contracts of `Fixture::blend` besides the pool, which is `Fixture::pool`.
+pub struct BlendStack {
+    /// The pool's admin: `set_status`, `update_pool`.
+    pub admin: Address,
+    /// The third account: XLM supplied as collateral, so that the vault can borrow it; it can borrow USDC.
+    pub lender: Address,
+    pub backstop: Address,
+    pub factory: Address,
+    pub comet: Address,
+    pub blnd: Address,
+}
+/// Test code. The fact sheet's mainnet Blend pool (doc/evidence d7-19 mainnet fact sheet, 04-blend-pool.json, as
+/// `tools/d7-01-harness/stack.py` carries it): backstop take rate, maximum positions, and the XLM (index 0) and USDC
+/// (index 1) reserve configurations. `min_collateral` is the fact sheet's 50,000,000 at the mainnet oracle's 7 decimals
+/// (5 USD), here at the 12 decimals of `OracleFixture`.
+pub const BLEND_BSTOP_RATE: u32 = 2_000_000;
+pub const BLEND_MAX_POSITIONS: u32 = 6;
+pub const BLEND_MIN_COLLATERAL: i128 = 50_000_000 * 100_000;
+/// The fact sheet's lender XLM supply on mainnet, whole tokens: what the third account supplies.
+pub const BLEND_LENDER_XLM: i128 = 2_778_069 * 10_000_000;
+fn reserve_config(index: u32, usdc: bool) -> pinned::pool::ReserveConfig {
+    let (c, util, max_util, r_base, r_one, r_two, reactivity, cap) = if usdc {
+        (
+            9_500_000,
+            8_000_000,
+            9_000_000,
+            300_000,
+            400_000,
+            1_200_000,
+            20,
+            10i128.pow(16),
+        )
+    } else {
+        (
+            7_500_000,
+            4_000_000,
+            7_000_000,
+            100_000,
+            300_000,
+            3_000_000,
+            50,
+            10i128.pow(17),
+        )
+    };
+    pinned::pool::ReserveConfig {
+        index,
+        decimals: 7,
+        c_factor: c,
+        l_factor: c,
+        util,
+        max_util,
+        r_base,
+        r_one,
+        r_two,
+        r_three: 50_000_000,
+        reactivity,
+        supply_cap: cap,
+        enabled: true,
+    }
+}
+/// Asserts that `wasm` is the binary `name` of `fixtures/wasm/SHA256SUMS`.
+pub fn pinned_wasm(e: &Env, name: &str, wasm: &[u8]) {
+    let sums = include_str!("../../../fixtures/wasm/SHA256SUMS");
+    let hash: std::string::String = e
+        .crypto()
+        .sha256(&soroban_sdk::Bytes::from_slice(e, wasm))
+        .to_array()
+        .iter()
+        .map(|b| std::format!("{b:02x}"))
+        .collect();
+    assert!(
+        sums.lines().any(|l| l == std::format!("{hash}  {name}")),
+        "{name}"
+    );
+}
+/// Test code. The pinned Blend stack on `e`, as `deploy_core` of `tools/d7-01-harness/stack.py` builds it, every
+/// authorization mocked (set-up only). Each binary is checked against `fixtures/wasm/SHA256SUMS`.
+///
+/// 1. The Comet pool `comet_pool_d735c339`, BLND:USDC 80:20 with a fee of 0.3%, at the fact sheet's balances of the
+///    mainnet Comet (7,635,972 BLND, 7,469 USDC): the backstop token.
+/// 2. The backstop `blend_backstop_c1f4502a` and the pool factory `blend_pool_factory_31328050`, which name each other:
+///    both addresses are generated first and the contracts registered at them, as Blend's own test fixture does
+///    (test-suites/src/test_fixture.rs:94-123). No drop list; the emitter is a plain account (only `drop` and
+///    `distribute` call it, and nothing here does).
+/// 3. The pool `blend_pool_a41fc53d`, created by the factory's `deploy` (pool-factory/src/pool_factory.rs:61-116) with
+///    `oracle` as its oracle. It starts in status 6, where `queue_set_reserve` has no timelock
+///    (pool/src/pool/config.rs:78-82); XLM then USDC get indices 0 and 1 (config.rs:136).
+/// 4. Every LP token goes to the pool's backstop (backstop/src/backstop/deposit.rs:8-33), which puts the pool above the
+///    threshold of pool/src/pool/status.rs:129-148; the admin's `set_status(0)` (status.rs:80-90) then makes it active.
+/// 5. The third account supplies the fact sheet's lender XLM as collateral.
+fn blend_stack(
+    e: &Env,
+    usdc: &Address,
+    xlm: &Address,
+    oracle: &Address,
+    token_admin: &Address,
+) -> (Address, BlendStack) {
+    use pinned::*;
+    for (name, wasm) in [
+        ("blend_pool_a41fc53d.wasm", pool::WASM),
+        ("blend_pool_factory_31328050.wasm", factory::WASM),
+        ("blend_backstop_c1f4502a.wasm", backstop::WASM),
+        ("comet_pool_d735c339.wasm", comet::WASM),
+    ] {
+        pinned_wasm(e, name, wasm);
+    }
+    let admin = Address::generate(e);
+    let lender = Address::generate(e);
+    let blnd = e
+        .register_stellar_asset_contract_v2(token_admin.clone())
+        .address();
+    let (blnd_amount, usdc_amount) = (7_635_972 * 10_000_000, 7_469 * 10_000_000);
+    StellarAssetClient::new(e, &blnd).mint(&admin, &blnd_amount);
+    StellarAssetClient::new(e, usdc).mint(&admin, &usdc_amount);
+    let comet = e.register(comet::WASM, ());
+    comet::Client::new(e, &comet).init(
+        &admin,
+        &vec![e, blnd.clone(), usdc.clone()],
+        &vec![e, 8_000_000, 2_000_000],
+        &vec![e, blnd_amount, usdc_amount],
+        &30_000,
+    );
+    let backstop = Address::generate(e);
+    let factory = Address::generate(e);
+    e.register_at(
+        &backstop,
+        backstop::WASM,
+        (
+            comet.clone(),
+            Address::generate(e),
+            blnd.clone(),
+            usdc.clone(),
+            factory.clone(),
+            Vec::<(Address, i128)>::new(e),
+        ),
+    );
+    let pool_hash = e.deployer().upload_contract_wasm(pool::WASM);
+    e.register_at(
+        &factory,
+        factory::WASM,
+        (factory::PoolInitMeta {
+            backstop: backstop.clone(),
+            blnd_id: blnd.clone(),
+            pool_hash,
+        },),
+    );
+    let pool = factory::Client::new(e, &factory).deploy(
+        &admin,
+        &soroban_sdk::String::from_str(e, "Fixed v2.1"),
+        &soroban_sdk::BytesN::from_array(e, &[7; 32]),
+        oracle,
+        &BLEND_BSTOP_RATE,
+        &BLEND_MAX_POSITIONS,
+        &BLEND_MIN_COLLATERAL,
+    );
+    let p = pool::Client::new(e, &pool);
+    for (i, asset) in [xlm, usdc].into_iter().enumerate() {
+        p.queue_set_reserve(asset, &reserve_config(i as u32, asset == usdc));
+        assert_eq!(p.set_reserve(asset), i as u32);
+    }
+    let lp = comet::Client::new(e, &comet).balance(&admin);
+    backstop::Client::new(e, &backstop).deposit(&admin, &pool, &lp);
+    p.set_status(&0);
+    assert_eq!(p.get_config().status, 0);
+    StellarAssetClient::new(e, xlm).mint(&lender, &BLEND_LENDER_XLM);
+    p.submit(
+        &lender,
+        &lender,
+        &lender,
+        &vec![
+            e,
+            pool::Request {
+                request_type: 2,
+                address: xlm.clone(),
+                amount: BLEND_LENDER_XLM,
+            },
+        ],
+    );
+    (
+        pool,
+        BlendStack {
+            admin,
+            lender,
+            backstop,
+            factory,
+            comet,
+            blnd,
+        },
+    )
+}
+
 pub struct Fixture {
     pub e: Env,
+    /// The pinned Blend stack of `Fixture::blend`, whose pool is `pool`; `None` on the pool double.
+    pub blend: Option<BlendStack>,
     pub vault: Address,
     pub admin: Address,
     pub user: Address,
@@ -406,11 +740,28 @@ impl Fixture {
         e.cost_estimate().budget().reset_unlimited();
         Self::with_venue(e, pool, borrowing, router_venue)
     }
+    /// Test code. The fixture of `new(true, true)` with the pool double replaced by the pinned Blend stack
+    /// (`blend_stack`): the vault's `pool` is the pinned pool, with USDC and XLM as `pool_assets`, and the pool's oracle
+    /// is the vault's `OracleFixture`, so `mark` moves the vault's marks, the pool's prices and the vault's health read
+    /// together. No token is minted to the pool.
+    pub fn blend() -> Self {
+        let e = Env::default();
+        e.cost_estimate().budget().reset_unlimited();
+        Self::build(e, true, true, router_venue, None, true)
+    }
+    /// Test code. `Fixture::blend` around the swap venue `venue`, as `with_venue` takes it, on `e` as given (its
+    /// budget is not reset here).
+    pub fn blend_with_venue(
+        e: Env,
+        venue: impl FnOnce(&Env, &Address, &[Address]) -> (Address, Vec<Address>),
+    ) -> Self {
+        Self::build(e, true, true, venue, None, true)
+    }
     /// The fixture of `new` around a vault registered from a WASM build instead of the native code.
     pub fn from_wasm(wasm: &[u8], pool: bool, borrowing: bool) -> Self {
         let e = Env::default();
         e.cost_estimate().budget().reset_unlimited();
-        Self::build(e, pool, borrowing, router_venue, Some(wasm))
+        Self::build(e, pool, borrowing, router_venue, Some(wasm), false)
     }
     /// Builds the fixture around a swap venue. `venue` gets the admin and the four tokens and
     /// returns the aggregator and the pairs a hop may name; `pair` is the first of them.
@@ -420,7 +771,7 @@ impl Fixture {
         borrowing: bool,
         venue: impl FnOnce(&Env, &Address, &[Address]) -> (Address, Vec<Address>),
     ) -> Self {
-        Self::build(e, pool, borrowing, venue, None)
+        Self::build(e, pool, borrowing, venue, None, false)
     }
     fn build(
         e: Env,
@@ -428,6 +779,7 @@ impl Fixture {
         borrowing: bool,
         venue: impl FnOnce(&Env, &Address, &[Address]) -> (Address, Vec<Address>),
         wasm: Option<&[u8]>,
+        blend: bool,
     ) -> Self {
         e.ledger().with_mut(|l| {
             l.timestamp = 1_000_000;
@@ -460,13 +812,19 @@ impl Fixture {
             &[usdc.clone(), xlm.clone(), reserve.clone(), risk.clone()],
         );
         let pair = route_contracts.get(0).unwrap();
-        let pool_addr = e.register(
-            PoolFixture,
-            (
-                vec![&e, usdc.clone(), xlm.clone(), risk.clone()],
-                oracle.clone(),
-            ),
-        );
+        let (pool_addr, stack) = if blend {
+            let (pool, stack) = blend_stack(&e, &usdc, &xlm, &oracle, &admin);
+            (pool, Some(stack))
+        } else {
+            let pool = e.register(
+                PoolFixture,
+                (
+                    vec![&e, usdc.clone(), xlm.clone(), risk.clone()],
+                    oracle.clone(),
+                ),
+            );
+            (pool, None)
+        };
         let mut assets = std::vec![
             Asset {
                 address: usdc.clone(),
@@ -495,7 +853,9 @@ impl Fixture {
             let t = StellarAssetClient::new(&e, &a.address);
             t.mint(&admin, &(SEED_ASSETS * 1000));
             t.mint(&user, &(SEED_ASSETS * 1000));
-            t.mint(&pool_addr, &(SEED_ASSETS * 1000));
+            if !blend {
+                t.mint(&pool_addr, &(SEED_ASSETS * 1000));
+            }
         }
         let config = Config {
             assets,
@@ -505,7 +865,9 @@ impl Fixture {
             route_contracts,
             aqua_pools: vec![&e],
             pool: if pool { Some(pool_addr.clone()) } else { None },
-            pool_assets: if pool {
+            pool_assets: if blend {
+                vec![&e, usdc.clone(), xlm.clone()]
+            } else if pool {
                 vec![&e, usdc.clone(), xlm.clone(), risk.clone()]
             } else {
                 vec![&e]
@@ -540,6 +902,7 @@ impl Fixture {
         e.mock_auths(&[]);
         Self {
             e,
+            blend: stack,
             vault,
             admin,
             user,
@@ -618,6 +981,15 @@ impl Fixture {
             )
         });
     }
+    /// Test code: `OracleFixture::lastprice` answers `None` for `asset` from now on; `mark` is unchanged.
+    pub fn no_lastprice(&self, asset: &Address) {
+        self.e.as_contract(&self.oracle, || {
+            self.e
+                .storage()
+                .instance()
+                .set(&(symbol_short!("nolast"), asset.clone()), &true)
+        });
+    }
     pub fn advance(&self, seconds: u64, ledgers: u32) {
         self.e.ledger().with_mut(|l| {
             l.timestamp += seconds;
@@ -692,6 +1064,53 @@ impl Fixture {
             deadline: t.expiry,
             actions,
         }
+    }
+    /// Test code. `actions` as one plan of the executor through the vault's `execute`, with a target of a fresh epoch
+    /// published first; each call with the executor's exact authorization. Then one ledger passes, for the cooldown, and
+    /// no time.
+    pub fn execute(&self, actions: Vec<Action>) {
+        let s = self.client().state();
+        let mut t = self.target(0);
+        t.epoch = s.nonce + 1;
+        self.auth(
+            &self.executor,
+            "publish_target",
+            (t.clone(),).into_val(&self.e),
+        );
+        let hash = self.client().publish_target(&t);
+        let plan = Plan {
+            target: hash,
+            epoch: t.epoch,
+            nonce: s.nonce,
+            version: s.version,
+            deadline: t.expiry,
+            actions,
+        };
+        self.auth(&self.executor, "execute", (plan.clone(),).into_val(&self.e));
+        self.client().execute(&plan);
+        self.advance(0, 1);
+    }
+    /// Test code, for `Fixture::blend`. Opens a position through `execute`: `collateral` USDC supplied as collateral and
+    /// `debt` XLM borrowed and held, in legs of at most 1,900 tokens, then `swap` USDC into the Reserve asset (a plan
+    /// must bring the book nearer the target). One plan: at most eight legs and 100% of equity in turnover.
+    pub fn open(&self, collateral: i128, debt: i128, swap: i128) {
+        let mut actions = Vec::new(&self.e);
+        for (borrow, total) in [(false, collateral), (true, debt)] {
+            let mut left = total;
+            while left > 0 {
+                let leg = left.min(1_900 * 10_000_000);
+                actions.push_back(if borrow {
+                    Action::Borrow(self.xlm.clone(), leg)
+                } else {
+                    Action::Collateral(self.usdc.clone(), leg)
+                });
+                left -= leg;
+            }
+        }
+        if swap > 0 {
+            actions.push_back(Action::Swap(self.swap(&self.usdc, &self.reserve, swap)));
+        }
+        self.execute(actions);
     }
     pub fn positions(&self, supply: i128, collateral: i128, debt: i128) {
         self.e.as_contract(&self.pool, || {

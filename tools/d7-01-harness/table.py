@@ -4,17 +4,26 @@ mainnet per-transaction limit; the row's binding resource (the highest percentag
 
 usage: table.py <run.json> [<run.json> ...] [--raw]     (--raw: also the figures themselves)
        table.py --diff <base run.json> <other run.json>   (per row: other minus base)
-       table.py --compare <base run.json> [<fix run.json>] [--c1 <C1 run.json>]
-                (per row: base and fix side by side, fix minus base, and C1's row of the same shape; binding resource
-                and headroom of each)
+       table.py --compare <base run.json> [<fix run.json>] [--c1 <C1 run.json>] [--c1-all]
+                (per row of either run: the two side by side, named by their run labels, second minus first, and C1's
+                row of the same shape; binding resource and headroom of each; contract calls from the row files)
+       table.py --brief <run.json> [<other run.json> ...] [--c1 <C1 run.json>] [--c1-all] [--skip-setup]
+                (per row of the first run: instructions, memory, event bytes, footprint, writes, write bytes, tx size,
+                simulation / applied with their shares, the simulation's shadow memory, contract calls and the result;
+                under it the row of the same name in each other run and in C1)
+--c1-all: C1's row of the same name for every row, not only C1_SAME (a revision run repeats the C1 scenario)
 """
+import base64
 import json
 from pathlib import Path
 import sys
 
 # C1 rows (run r2, default build) whose shape a release1 row repeats: the same call over the same venue.
-C1_SAME = ('setup-buy-ustry-1', 'setup-buy-ustry-2', 'setup-supply', 'open-next-soroswap', 'close-part-soroswap')
-SHOWN = ('instructions', 'memory', 'event bytes', 'footprint entries', 'write entries')
+# Stage 2 (--exits, --dfx): the exit rows, the refill deposit and the DeFindex rows, each under the same name in C1.
+C1_SAME = ('setup-buy-ustry-1', 'setup-buy-ustry-2', 'setup-supply', 'open-next-soroswap', 'close-part-soroswap',
+           'withdraw-spot', 'withdraw-release', 'setup-refill', 'max-withdraw', 'max-withdraw-exact',
+           'dfx-deposit-first', 'dfx-invest', 'dfx-deposit', 'dfx-withdraw-spot', 'dfx-unwind', 'dfx-rescue', 'setup-dfx-unpause',
+           'setup-dfx-reinvest', 'setup-drain', 'dfx-withdraw-release', 'dfx-rescue-bound')
 LIMITS = {'instructions': 400_000_000, 'memory': 41_943_040, 'disk-read entries': 200, 'footprint entries': 400, 'write entries': 200,
           'disk-read bytes': 200_000, 'write bytes': 132_096, 'event bytes': 16_384, 'tx size': 132_096}
 # The simulation's shadow budget under the mainnet limits (soroban-simulation 30.0.0: 10 x instructions, 2 x memory).
@@ -47,6 +56,33 @@ def shadow_headroom(row):
     exceeded = ((row or {}).get('simulation') or {}).get('shadow_exceeded')
     return '–' if v is None and not exceeded else (f'exceeded ({exceeded}) by default' + (f'; --lift {fmt(v)}' if v is not None else '')
                                                     if exceeded else f'{fmt(v)}, {fmt(100 - v)} free')
+
+
+FN_CALL = bytes.fromhex('0000000f00000007') + b'fn_call\0'
+
+
+def fn_calls(events):
+    """Contract calls in a simulation: the `fn_call` diagnostic events among the node's simulateTransaction events
+    (base64 DiagnosticEvent: success flag, ext, optional contract id, type, body v0, topic count, first topic)."""
+    count = 0
+    for event in events:
+        b = base64.b64decode(event)
+        o = 12 + (32 if int.from_bytes(b[8:12], 'big') else 0) + 12
+        count += b[o:o + 16] == FN_CALL
+    return count
+
+
+def load(path):
+    """A run.json, each row with its contract calls (simulation, applied) read from its row file; None where a side has none."""
+    path = Path(path)
+    run = json.loads(path.read_text())
+    for row in run['rows']:
+        rec = json.loads((path.parent / row['file']).read_text())
+        node = rec['simulation']['node_simulateTransaction']
+        events = None if 'error' in node else node.get('events')
+        calls = (((rec.get('applied') or {}).get('receipt') or {}).get('calls'))
+        row['contract_calls'] = (fn_calls(events) if events else None, sum(calls.values()) if calls else None)
+    return run
 
 
 def pct(v, limit):
@@ -153,45 +189,109 @@ def status(row):
     return f"{sim} / {(row['applied'] or {}).get('status') or 'not sent'}"
 
 
-def compare(base, fix=None, c1=None):
-    """Per row of `base`: each resource of SHOWN for base, fix and C1 (C1 only on the rows of C1_SAME), and fix minus
-    base in units; then the binding resource (over every limit) and its headroom for each."""
+def calls_cell(row):
+    if not row or 'contract_calls' not in row:
+        return '–'
+    return ' / '.join('–' if v is None else str(v) for v in row['contract_calls'])
+
+
+def compare(base, fix=None, c1=None, c1_all=False):
+    """Per row of `base`, then per row of `fix` that `base` lacks: each resource of LIMITS for base, fix and C1 (C1
+    only on the rows of C1_SAME), and fix minus base in units, the shadow figures and the contract calls; then the
+    binding resource (over every limit) and its headroom for each. The columns are named by the runs' labels."""
     fixed = {r['row']: r for r in fix['rows']} if fix else {}
-    old = {r['row']: r for r in c1['rows'] if r['row'] in C1_SAME} if c1 else {}
+    based = {r['row']: r for r in base['rows']}
+    old = {r['row']: r for r in c1['rows'] if c1_all or r['row'] in C1_SAME} if c1 else {}
+    b_name, f_name = base['run_label'], fix['run_label'] if fix else 'fix'
     name = lambda run: f"`{run['run_label']}` ({run.get('profile', run.get('variant'))}, node {run['node']})" if run else 'none'
-    lines = [f"### base {name(base)}, fix {name(fix)}, C1 {name(c1)}", '',
-             '| # | row | resource | base | fix | fix − base | C1 |', '|---|---|---|---|---|---|---|']
-    for row in base['rows']:
-        f, c = fixed.get(row['row']), old.get(row['row'])
-        for k in SHOWN:
+    names = [r['row'] for r in base['rows']] + [r['row'] for r in (fix or {}).get('rows', []) if r['row'] not in based]
+    number = lambda r, f: (str(r['n']) if not f or f['n'] == r['n'] else f"{r['n']} / {f['n']}") if r else f"– / {f['n']}"
+    lines = [f"### {b_name} {name(base)}, {f_name} {name(fix)}, C1 {name(c1)}", '',
+             f'| # | row | resource | {b_name} | {f_name} | {f_name} − {b_name} | C1 |', '|---|---|---|---|---|---|---|']
+    for row_name in names:
+        row, f, c = based.get(row_name), fixed.get(row_name), old.get(row_name)
+        num = number(row, f)
+        for k in LIMITS:
             delta = '–'
-            if f:
+            if f and row:
                 (bs, ba), (fs, fa) = pairs(row)[k], pairs(f)[k]
                 delta = ' / '.join('–' if x is None or y is None else f'{y - x:+,}' for x, y in ((bs, fs), (ba, fa)))
-            lines.append(f"| {row['n']} | {row['row']} | {k} | {side(row, k)} | {side(f, k)} | {delta} | {side(c, k)} |")
+            lines.append(f"| {num} | {row_name} | {k} | {side(row, k)} | {side(f, k)} | {delta} | {side(c, k)} |")
         for k in SHADOW_LIMITS:
             sh = lambda x: '–' if not x or shadow(x)[k] is None else f'{fmt(pct(shadow(x)[k], SHADOW_LIMITS[k]))} / –'
             bs, fs = shadow(row)[k], shadow(f)[k] if f else None
             delta = '–' if bs is None or fs is None else f'{fs - bs:+,} / –'
-            lines.append(f"| {row['n']} | {row['row']} | {k} | {sh(row)} | {sh(f)} | {delta} | {sh(c)} |")
-    lines += ['', '| # | row | base: sim / applied | base: binding, headroom | base: sim shadow | fix: sim / applied | fix: binding, headroom | '
-              'fix: sim shadow | C1: binding, headroom |', '|---|---|---|---|---|---|---|---|---|']
-    for row in base['rows']:
-        f, c = fixed.get(row['row']), old.get(row['row'])
+            lines.append(f"| {num} | {row_name} | {k} | {sh(row)} | {sh(f)} | {delta} | {sh(c)} |")
+        delta = '–'
+        if row and f and 'contract_calls' in row and 'contract_calls' in f:
+            delta = ' / '.join('–' if x is None or y is None else f'{y - x:+,}' for x, y in zip(row['contract_calls'], f['contract_calls']))
+        lines.append(f"| {num} | {row_name} | contract calls | {calls_cell(row)} | {calls_cell(f)} | {delta} | {calls_cell(c)} |")
+    lines += ['', f'| # | row | {b_name}: sim / applied | {b_name}: binding, headroom | {b_name}: sim shadow | {f_name}: sim / applied | '
+              f'{f_name}: binding, headroom | {f_name}: sim shadow | C1: binding, headroom |', '|---|---|---|---|---|---|---|---|---|']
+    for row_name in names:
+        row, f, c = based.get(row_name), fixed.get(row_name), old.get(row_name)
         cells = []
         for x in (row, f, c):
             v, k = binding(x) if x else (None, None)
             cells.append('–' if v is None else f'{k} {fmt(v)}, {fmt(100 - v)} free')
-        lines.append(f"| {row['n']} | {row['row']} | {status(row)} | {cells[0]} | {shadow_headroom(row)} | {status(f)} | {cells[1]} | "
+        lines.append(f"| {number(row, f)} | {row_name} | {status(row)} | {cells[0]} | {shadow_headroom(row)} | {status(f)} | {cells[1]} | "
                      f"{shadow_headroom(f)} | {cells[2]} |")
-    lines += ['', 'Cells: simulation / applied, % of the mainnet limit; fix − base in units (simulation / applied). Binding: the '
+    lines += ['', f'Cells: simulation / applied, % of the mainnet limit; {f_name} − {b_name} in units (simulation / applied); #: the '
+              f'row number in {b_name} / {f_name} where they differ. Contract calls: `fn_call` diagnostic events of the node\'s '
+              'simulation / contract calls of the applied transaction (receipt); – where the side has none (a simulation that '
+              'failed, a row not sent). Binding: the '
               'resource with the highest share of its limit on either side, over every limit (' + ', '.join(f'{k} {v:,}' for k, v in LIMITS.items()) +
               '); headroom: the share of that limit left free. Event bytes in simulation are the events alone; applied, the events '
               'and the return value. C1: the row of the same name in C1 run r2 (default build: the D7-01 prototypes, target v2, '
-              'a different vault state), only where the shape is the same: ' + ', '.join(f'`{r}`' for r in C1_SAME) + '. Sim shadow: '
+              'a different vault state), only where the shape is the same: ' + ', '.join(f'`{r}`' for r in (old if c1_all else C1_SAME) if r in names) + '. Sim shadow: '
               'the simulation\'s shadow budget (simmem), simulation only, % of ' + ', '.join(f'{k} {v:,}' for k, v in SHADOW_LIMITS.items()) +
               ' (the mainnet limits x 10 and x 2); a row whose default simulation failed shows --lift\'s figures; it is not part of the '
               'binding resource.']
+    return '\n'.join(lines)
+
+
+BRIEF = ('instructions', 'memory', 'event bytes', 'footprint entries', 'write entries', 'write bytes', 'tx size')
+
+
+def brief(run, others=(), c1=None, c1_all=False, skip_setup=False):
+    """Per row of `run`: each resource of BRIEF as simulation / applied in units and as shares of the mainnet limit,
+    the simulation's shadow memory and its share of the shadow limit, contract calls and the result; under it the row of
+    the same name in each of `others` and in C1 (C1_SAME only, unless c1_all)."""
+    old = {r['row']: r for r in c1['rows'] if c1_all or r['row'] in C1_SAME} if c1 else {}
+    named = [(f"`{o['run_label']}` ({o.get('profile', o.get('variant'))})", {r['row']: r for r in o['rows']}) for o in others]
+    label = f"`{run['run_label']}` ({run.get('profile', run.get('variant'))})"
+    num = lambda v: '–' if v is None else f'{v:,}'
+
+    def cells(row):
+        out = []
+        for k in BRIEF:
+            s, a = pairs(row)[k]
+            out.append(f'{num(s)} / {num(a)} ({fmt(pct(s, LIMITS[k]))} / {fmt(pct(a, LIMITS[k]))})')
+        m = shadow(row)['sim shadow memory']
+        out.append(f"{num(m)} ({fmt(pct(m, SHADOW_LIMITS['sim shadow memory']))})" +
+                   (f" exceeded: {row['simulation']['shadow_exceeded']}" if row['simulation'].get('shadow_exceeded') else ''))
+        out.append(calls_cell(row))
+        result = status(row)
+        if row.get('rule'):
+            result += f" (error {row['rule']['error_code']} {row['rule']['vault_error']})"
+        if 'value' in row:
+            result += f" (value {row['value']:,})"
+        out.append(result)
+        return out
+    lines = [f'### {label}' + ''.join(f', beside {n}' for n, _ in named) + (f", C1 `{c1['run_label']}`" if c1 else ''), '',
+             '| row | run | ' + ' | '.join(BRIEF) + ' | sim shadow memory | calls | result |', '|---|---|' + '---|' * (len(BRIEF) + 3)]
+    for row in run['rows']:
+        if skip_setup and row['row'].startswith('setup-'):
+            continue
+        lines.append(f"| {row['row']} | {label} | " + ' | '.join(cells(row)) + ' |')
+        for n, rows in named + ([('C1', old)] if c1 else []):
+            if row['row'] in rows:
+                lines.append(f"| {row['row']} | {n} | " + ' | '.join(cells(rows[row['row']])) + ' |')
+    lines += ['', 'Cells: simulation / applied in units (share of the mainnet limit, simulation / applied). Limits: ' +
+              ', '.join(f'{k} {LIMITS[k]:,}' for k in BRIEF) + f". Sim shadow memory: simulation only, share of {SHADOW_LIMITS['sim shadow memory']:,} B; "
+              "a row whose default simulation failed shows --lift's figure. Calls: `fn_call` events of the node's simulation / contract "
+              'calls of the applied transaction. Memory in simulation is simmem\'s recording-mode figure; footprint entries applied are '
+              "core_metrics read_entry. Result: the node's simulation / the applied status."]
     return '\n'.join(lines)
 
 
@@ -200,12 +300,14 @@ if __name__ == '__main__':
     c1 = None
     if '--c1' in argv:
         i = argv.index('--c1')
-        c1 = json.loads(Path(argv[i + 1]).read_text())
+        c1 = load(argv[i + 1])
         del argv[i:i + 2]
     args = [a for a in argv if not a.startswith('--')]
-    runs = [json.loads(Path(f).read_text()) for f in args]
-    if '--compare' in argv:
-        print(compare(runs[0], runs[1] if len(runs) > 1 else None, c1))
+    runs = [load(f) for f in args]
+    if '--brief' in argv:
+        print(brief(runs[0], runs[1:], c1, '--c1-all' in argv, '--skip-setup' in argv))
+    elif '--compare' in argv:
+        print(compare(runs[0], runs[1] if len(runs) > 1 else None, c1, '--c1-all' in argv))
     elif '--diff' in sys.argv:  # table.py --diff <base run.json> <other run.json>
         print(diff(*runs))
     else:

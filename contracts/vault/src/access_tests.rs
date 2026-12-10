@@ -25,7 +25,7 @@ const FLOWS: [&str; 14] = [
     "burn",
     "burn_from",
 ];
-const VIEWS: [&str; 29] = [
+const VIEWS: [&str; 30] = [
     "config",
     "state",
     "holdings",
@@ -55,6 +55,7 @@ const VIEWS: [&str; 29] = [
     "locked",
     "schema_version",
     "authority",
+    "executor",
 ];
 const EXECUTOR: [&str; 9] = [
     "publish_target",
@@ -324,4 +325,20 @@ fn the_upgrade_authority_is_the_stored_admin_follows_a_role_change_and_answers_o
     f.auth(&admin, "upgrade", args.clone());
     assert_eq!(call(&f, "upgrade", args.clone()), Ok(()));
     assert_eq!(e.auths(), f.authorized(&admin, "upgrade", args));
+}
+
+#[test]
+fn the_executor_view_is_the_stored_executor_follows_a_role_change_and_waits_for_a_migration() {
+    let f = Fixture::new(false, false);
+    let (e, c) = (&f.e, f.client());
+    assert_eq!(c.executor(), f.executor);
+    let executor = Address::generate(e);
+    e.mock_all_auths();
+    let hash = c.announce(&Change::Role(Role::Executor, executor.clone()));
+    f.advance(0, ROLE_DELAY);
+    c.apply_change(&hash);
+    e.mock_auths(&[]);
+    assert_eq!(c.executor(), executor);
+    set_schema(&f, 0);
+    assert_eq!(c.try_executor(), Err(Ok(Error::Schema.into())));
 }
