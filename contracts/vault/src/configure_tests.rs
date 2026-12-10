@@ -443,6 +443,28 @@ fn configure_refuses_removing_a_held_asset_and_changing_a_pool_with_an_open_posi
 }
 
 #[test]
+fn one_configure_removes_an_asset_together_with_the_aqua_pools_entry_that_names_it() {
+    let f = Fixture::new(true, false);
+    let c = f.client();
+    // The vault holds none of `reserve` and it is in no pool list, so only the entry can refuse its removal.
+    let entry = aqua_pool(&f.e, &f.usdc, &f.reserve);
+    let mut listed = c.config();
+    listed.aqua_pools.push_back(entry.clone());
+    assert_eq!(configure(&f, &listed), Ok(()));
+    let kept = dropped(&listed, &f.reserve);
+    assert_eq!(configure(&f, &kept), Err(Error::Invalid.into()));
+    assert_eq!(c.config(), listed);
+    let mut removed = kept;
+    let i = removed.aqua_pools.first_index_of(&entry).unwrap();
+    removed.aqua_pools.remove(i);
+    assert_eq!(configure(&f, &removed), Ok(()));
+    let config = c.config();
+    assert_eq!(config, removed);
+    assert!(!config.assets.iter().any(|a| a.address == f.reserve));
+    assert!(!config.aqua_pools.contains(&entry));
+}
+
+#[test]
 fn a_pending_reward_does_not_block_configure_or_migrate() {
     use crate::blend::{ReserveEmissionData, UserEmissionData};
     let f = Fixture::new(true, false);

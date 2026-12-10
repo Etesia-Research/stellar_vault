@@ -654,3 +654,99 @@ fn collateral_names_usdc_and_borrow_names_xlm_and_release_and_repay_reduce_any_p
         assert_eq!(held(asset).debt, owed - n);
     }
 }
+
+#[test]
+fn without_an_xlm_asset_risk_weights_above_9_500_give_a_zero_yield_limit_that_refuses_supply() {
+    let f = Fixture::new(true, false);
+    let e = &f.e;
+    // XLM and the reserve asset become Risk: no Xlm asset, three Risk assets and no Reserve. The oracle fixture marks
+    // every asset at one whatever its kind.
+    configure(&f, |c| {
+        c.assets = Vec::from_iter(
+            e,
+            c.assets.iter().map(|mut a| {
+                if a.kind != Settlement {
+                    a.kind = Risk;
+                }
+                a
+            }),
+        );
+    });
+    // Each Risk weight is 3,250, under its 4,000 cap, so the Risk weights sum to 9,750.
+    let hash = publish(&f, by_kind(&f, &[(Settlement, 250), (Risk, 3_250)]), 1_000).unwrap();
+    let (s, t) = (f.client().state(), f.client().target());
+    e.as_contract(&f.vault, || {
+        assert_eq!(residual(&crate::storage::config(e).assets, &t), 0);
+        assert_eq!(yield_limit(e, &t, t.equity), 0);
+    });
+    let swap = Plan {
+        target: hash,
+        epoch: t.epoch,
+        nonce: s.nonce,
+        version: s.version,
+        deadline: t.expiry,
+        actions: vec![e, Action::Swap(f.swap(&f.usdc, &f.risk, SEED_ASSETS / 10))],
+    };
+    // The swap lowers the distance by more than the supply raises it, so the supply is refused by the yield cap of
+    // zero and not by the distance rule; the same swap alone passes.
+    let supply = Plan {
+        actions: vec![
+            e,
+            Action::Swap(f.swap(&f.usdc, &f.risk, SEED_ASSETS / 10)),
+            Action::Supply(f.usdc.clone(), SEED_ASSETS / 100),
+        ],
+        ..swap.clone()
+    };
+    assert_eq!(execute(&f, &supply), Err(Error::Limit.into()));
+    assert_eq!(execute(&f, &swap), Ok(()));
+}
+
+#[test]
+fn while_paused_unwind_releases_collateral_in_another_pool_asset_only_with_a_swap_of_it_to_usdc() {
+    let f = Fixture::new(true, true);
+    let (e, c) = (&f.e, f.client());
+    // Collateral in the risk asset (pool index 2), as schema 1 accepted, and no debt.
+    e.as_contract(&f.pool, || {
+        let p = crate::blend::Positions {
+            supply: map![e],
+            collateral: map![e, (2, SEED_ASSETS / 10)],
+            liabilities: map![e],
+        };
+        e.storage().persistent().set(&f.vault, &p);
+    });
+    f.auth(&f.guardian, "pause", ().into_val(e));
+    c.pause();
+    let held = || c.holdings().iter().find(|h| h.asset == f.risk).unwrap();
+    let (risk, cash) = (held(), c.liquid_assets());
+    let n = SEED_ASSETS / 1000;
+    // A release alone reduces no debt or supply and raises no spot USDC.
+    let release = vec![e, Action::Release(f.risk.clone(), n)];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (release.clone(), 0u64, u64::MAX).into_val(e),
+    );
+    assert_eq!(
+        c.try_unwind(&release, &0, &u64::MAX),
+        Err(Ok(Error::Limit.into()))
+    );
+    let actions = vec![
+        e,
+        Action::Release(f.risk.clone(), n),
+        Action::Swap(f.swap(&f.risk, &f.usdc, n)),
+    ];
+    f.auth(
+        &f.executor,
+        "unwind",
+        (actions.clone(), 0u64, u64::MAX).into_val(e),
+    );
+    assert_eq!(c.try_unwind(&actions, &0, &u64::MAX), Ok(Ok(())));
+    let after = held();
+    assert_eq!(
+        (after.collateral, after.spot),
+        (risk.collateral - n, risk.spot)
+    );
+    // The router fixture pays out what it takes in.
+    assert_eq!(c.liquid_assets(), cash + n);
+    assert!(c.state().paused);
+}
