@@ -536,7 +536,7 @@ fn storage_written_by_the_previous_release_decodes_after_upgrade_and_the_convert
         let k = k.into_val(e);
         assert!(instance_before.contains_key(k) || persistent_before.contains_key(k));
     }
-    let aqua_pools = vec![e, aqua_pool(e)];
+    let aqua_pools = vec![e, aqua_pool(e, &f.usdc, &f.xlm)];
     let config = converted(&f, &aqua_pools, 25_000);
 
     // This release over schema 1 storage: the gated calls refuse, `authority` answers.
@@ -640,7 +640,7 @@ fn three_releases_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
     let hashes = hashes(&f);
     let before = previous_views(&f);
     let persistent_before = persistent(&f);
-    let config = converted(&f, &vec![e, aqua_pool(e)], 25_000);
+    let config = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
 
     // 1 -> 2: the migration converts `Config` and removes the target.
     let last = instance(&f);
@@ -770,7 +770,7 @@ fn the_schema_1_build_runs_upgrade_over_storage_that_the_release_migrated() {
     let (e, c) = (&f.e, f.client());
     let [one, two, _, _] = hashes(&f);
     let before = previous_views(&f);
-    let config = converted(&f, &vec![e, aqua_pool(e)], 25_000);
+    let config = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
     assert_eq!(upgrade(&f, &two), Ok(()));
     assert_eq!(migrate(&f, &config), Ok(()));
     assert_eq!(c.schema_version(), 2);
@@ -800,7 +800,7 @@ fn the_converting_migration_applies_the_writers_rules_and_a_second_migration_is_
     let f = Fixture::from_wasm(VAULT_WASM_1, false, false);
     let (e, c) = (&f.e, f.client());
     let [_, two, _, _] = hashes(&f);
-    let config = converted(&f, &vec![e, aqua_pool(e)], 25_000);
+    let config = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
     assert_eq!(config.min_health_bps, 12_500);
     assert_eq!(upgrade(&f, &two), Ok(()));
     let stored = instance(&f);
@@ -812,7 +812,7 @@ fn the_converting_migration_applies_the_writers_rules_and_a_second_migration_is_
     }
     let mut many = config.clone();
     while many.aqua_pools.len() < 17 {
-        many.aqua_pools.push_back(aqua_pool(e));
+        many.aqua_pools.push_back(aqua_pool(e, &f.usdc, &f.xlm));
     }
     cases.push(many.clone());
     let mut executor = config.clone();
@@ -833,6 +833,98 @@ fn the_converting_migration_applies_the_writers_rules_and_a_second_migration_is_
     vault_events(&f, &[]);
     assert_eq!(instance(&f), after);
     assert_eq!(c.config(), many);
+}
+
+#[test]
+fn blend_positions_that_schema_1_opened_on_any_pool_asset_are_kept_by_the_converting_migration_and_can_only_be_reduced(
+) {
+    let f = Fixture::from_wasm(VAULT_WASM_1, true, true);
+    let (e, c) = (&f.e, f.client());
+    let [_, two, _, _] = hashes(&f);
+    let pool = crate::blend::PoolClient::new(e, &f.pool);
+    let (n, posted, owed) = (SEED_ASSETS / 1000, SEED_ASSETS / 10, SEED_ASSETS / 100);
+    // Schema 1 names any pool asset on a leg but Supply: beside the USDC supply and collateral and the XLM debt, it
+    // posts RISK and owes USDC. Its target has a yield share, so that the supply is allowed.
+    f.donate(&f.risk, posted);
+    let mut target = target_v1(&f);
+    target.yield_bps = 100;
+    target.weights = Vec::from_iter(
+        e,
+        target.assets.iter().map(|a| {
+            if a == f.usdc {
+                345
+            } else if a == f.xlm {
+                250
+            } else if a == f.reserve {
+                9_405
+            } else {
+                0
+            }
+        }),
+    );
+    let args: Vec<Val> = (target.clone(),).into_val(e);
+    f.auth(&f.executor, "publish_target", args.clone());
+    let plan = Plan {
+        target: e.invoke_contract(&f.vault, &Symbol::new(e, "publish_target"), args),
+        epoch: target.epoch,
+        nonce: c.state().nonce,
+        version: c.state().version,
+        deadline: target.expiry,
+        actions: vec![
+            e,
+            Action::Supply(f.usdc.clone(), n),
+            Action::Collateral(f.usdc.clone(), posted),
+            Action::Collateral(f.risk.clone(), posted),
+            Action::Borrow(f.xlm.clone(), owed),
+            Action::Borrow(f.usdc.clone(), owed),
+        ],
+    };
+    f.auth(&f.executor, "execute", (plan.clone(),).into_val(e));
+    c.execute(&plan);
+    let held = |asset: &Address| {
+        let h = c.holdings().iter().find(|h| h.asset == *asset).unwrap();
+        (h.supply, h.collateral, h.debt)
+    };
+    assert_eq!(held(&f.usdc), (n, posted, owed));
+    assert_eq!(held(&f.xlm), (0, 0, owed));
+    assert_eq!(held(&f.risk), (0, posted, 0));
+    let before = (c.holdings(), pool.get_positions(&f.vault));
+
+    let config = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
+    assert_eq!(upgrade(&f, &two), Ok(()));
+    assert_eq!(migrate(&f, &config), Ok(()));
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(c.config(), config);
+    assert_eq!((c.holdings(), pool.get_positions(&f.vault)), before);
+
+    // The release reduces the RISK collateral and the repayment the USDC debt; neither can be opened again.
+    f.advance(0, 1);
+    let base = f.plan(
+        vec![
+            e,
+            Action::Release(f.risk.clone(), n),
+            Action::Swap(f.swap(&f.usdc, &f.reserve, posted)),
+        ],
+        100,
+    );
+    for action in [
+        Action::Collateral(f.risk.clone(), n),
+        Action::Borrow(f.usdc.clone(), n),
+    ] {
+        let p = Plan {
+            actions: vec![e, action],
+            ..base.clone()
+        };
+        f.auth(&f.executor, "execute", (p.clone(),).into_val(e));
+        assert_eq!(c.try_execute(&p), Err(Ok(Error::Invalid.into())));
+    }
+    f.auth(&f.executor, "execute", (base.clone(),).into_val(e));
+    assert_eq!(c.try_execute(&base), Ok(Ok(())));
+    f.auth(&f.executor, "repay", (f.usdc.clone(), n).into_val(e));
+    assert_eq!(c.try_repay(&f.usdc, &n), Ok(Ok(())));
+    assert_eq!(held(&f.usdc), (n, posted, owed - n));
+    assert_eq!(held(&f.xlm), (0, 0, owed));
+    assert_eq!(held(&f.risk), (0, posted - n, 0));
 }
 
 #[test]

@@ -165,9 +165,9 @@ fn vault_events(f: &Fixture, expected: &[(Vec<Val>, Val)]) {
     }
     assert_eq!(f.e.events().all().filter_by_contract(&f.vault), all);
 }
-/// An Aquarius pool entry: a sorted token set and a pool hash.
-pub(super) fn aqua_pool(e: &Env) -> (Vec<Address>, BytesN<32>) {
-    let (a, b) = (Address::generate(e), Address::generate(e));
+/// An Aquarius pool entry: the sorted token set of `a` and `b` and a pool hash.
+pub(super) fn aqua_pool(e: &Env, a: &Address, b: &Address) -> (Vec<Address>, BytesN<32>) {
+    let (a, b) = (a.clone(), b.clone());
     let tokens = if a < b { vec![e, a, b] } else { vec![e, b, a] };
     (tokens, BytesN::from_array(e, &[7; 32]))
 }
@@ -237,7 +237,7 @@ fn outside(f: &Fixture) -> std::vec::Vec<Config> {
 }
 /// One configuration per bound of the constructor's checks, each breaking that bound alone.
 fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
-    let changes: [fn(&Fixture, &mut Config); 21] = [
+    let changes: [fn(&Fixture, &mut Config); 26] = [
         |f, c| c.assets = vec![&f.e],
         |_, c| {
             for _ in 0..5 {
@@ -265,7 +265,7 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
         |_, c| c.max_health_bps = c.min_health_bps,
         |f, c| {
             for _ in 0..17 - c.aqua_pools.len() {
-                c.aqua_pools.push_back(aqua_pool(&f.e));
+                c.aqua_pools.push_back(aqua_pool(&f.e, &f.usdc, &f.xlm));
             }
         },
         |_, c| c.cooldown = 0,
@@ -286,6 +286,26 @@ fn bounds(f: &Fixture) -> std::vec::Vec<Config> {
         |f, c| kind(c, &f.xlm, AssetKind::Settlement),
         |_, c| c.pool = None,
         |f, c| c.pool_assets.push_back(Address::generate(&f.e)),
+        |f, c| kind(c, &f.reserve, AssetKind::Xlm),
+        |f, c| {
+            let (mut tokens, hash) = aqua_pool(&f.e, &f.usdc, &f.xlm);
+            tokens.pop_back();
+            c.aqua_pools.push_back((tokens, hash));
+        },
+        |f, c| {
+            let (tokens, hash) = aqua_pool(&f.e, &f.usdc, &f.xlm);
+            let descending = vec![&f.e, tokens.get(1).unwrap(), tokens.get(0).unwrap()];
+            c.aqua_pools.push_back((descending, hash));
+        },
+        |f, c| {
+            let (_, hash) = aqua_pool(&f.e, &f.usdc, &f.xlm);
+            c.aqua_pools
+                .push_back((vec![&f.e, f.usdc.clone(), f.usdc.clone()], hash));
+        },
+        |f, c| {
+            c.aqua_pools
+                .push_back(aqua_pool(&f.e, &f.usdc, &Address::generate(&f.e)))
+        },
     ];
     let c = f.client().config();
     changes
@@ -305,7 +325,7 @@ fn configure_changes_each_listed_value_within_the_bounds_and_reads_it_back() {
         |f, c| c.oracle = Address::generate(&f.e),
         |f, c| c.router = Address::generate(&f.e),
         |f, c| c.route_contracts.push_back(Address::generate(&f.e)),
-        |f, c| c.aqua_pools.push_back(aqua_pool(&f.e)),
+        |f, c| c.aqua_pools.push_back(aqua_pool(&f.e, &f.usdc, &f.xlm)),
         |f, c| c.pool = Some(Address::generate(&f.e)),
         |f, c| remove(&mut c.pool_assets, &f.risk),
         |_, c| c.borrowing = true,
@@ -531,6 +551,34 @@ fn configure_writes_only_the_configuration_and_the_state_version() {
     assert_eq!(persistent(&f), persistent_before);
     f.auth(&f.executor, "execute", (plan.clone(),).into_val(e));
     assert_eq!(c.try_execute(&plan), Err(Ok(Error::Target.into())));
+}
+
+#[test]
+fn a_change_of_a_value_the_target_rules_read_removes_the_published_target_and_a_limit_change_keeps_it(
+) {
+    // Each change but the last, a limit, removes the target.
+    let changes: [fn(&Fixture, &mut Config); 5] = [
+        |_, c| c.borrowing = true,
+        |_, c| c.max_debt_bps = 2000,
+        |f, c| remove(&mut c.pool_assets, &f.risk),
+        // No position is open in the pool.
+        |f, c| c.pool = Some(Address::generate(&f.e)),
+        |_, c| c.max_slippage_bps = 50,
+    ];
+    for (i, change) in changes.iter().enumerate() {
+        let f = Fixture::new(true, false);
+        let (e, c) = (&f.e, f.client());
+        let target = f.target(0);
+        f.auth(&f.executor, "publish_target", (target.clone(),).into_val(e));
+        c.publish_target(&target);
+        let mut new = c.config();
+        change(&f, &mut new);
+        assert_eq!(configure(&f, &new), Ok(()));
+        let stored = e.as_contract(&f.vault, || {
+            e.storage().instance().get::<_, Target>(&Key::Target)
+        });
+        assert_eq!(stored, (i == 4).then_some(target), "{i}");
+    }
 }
 
 #[test]

@@ -601,10 +601,10 @@ fn with_borrowing_on_risk_and_xlm_are_each_capped_at_40_percent_of_equity_gross(
 }
 
 #[test]
-fn collateral_and_release_name_usdc_and_borrow_and_repay_name_xlm() {
+fn collateral_names_usdc_and_borrow_names_xlm_and_release_and_repay_reduce_any_pool_position() {
     let f = Fixture::new(true, true);
     let (e, c) = (&f.e, f.client());
-    // Every pool asset is posted and owed, so each leg below fails on the asset it names only.
+    // Every pool asset is posted and owed, so each opening leg below fails on the asset it names only.
     let (posted, owed) = (SEED_ASSETS / 10, SEED_ASSETS / 100);
     e.as_contract(&f.pool, || {
         let p = crate::blend::Positions {
@@ -614,17 +614,23 @@ fn collateral_and_release_name_usdc_and_borrow_and_repay_name_xlm() {
         };
         e.storage().persistent().set(&f.vault, &p);
     });
-    let base = plan(&f, &FLAT, vec![e]);
     let n = SEED_ASSETS / 1000;
+    // The releases leave every net value as it was: the swap toward the target lowers the distance.
+    let base = plan(
+        &f,
+        &FLAT,
+        vec![
+            e,
+            Action::Release(f.xlm.clone(), n),
+            Action::Release(f.risk.clone(), n),
+            Action::Swap(f.swap(&f.usdc, &f.reserve, SEED_ASSETS / 10)),
+        ],
+    );
     for (name, action) in [
         ("collateral xlm", Action::Collateral(f.xlm.clone(), n)),
         ("collateral risk", Action::Collateral(f.risk.clone(), n)),
-        ("release xlm", Action::Release(f.xlm.clone(), n)),
-        ("release risk", Action::Release(f.risk.clone(), n)),
         ("borrow usdc", Action::Borrow(f.usdc.clone(), n)),
         ("borrow risk", Action::Borrow(f.risk.clone(), n)),
-        ("repay usdc", Action::Repay(f.usdc.clone(), n)),
-        ("repay risk", Action::Repay(f.risk.clone(), n)),
     ] {
         let p = Plan {
             actions: vec![e, action],
@@ -632,8 +638,19 @@ fn collateral_and_release_name_usdc_and_borrow_and_repay_name_xlm() {
         };
         assert_eq!(execute(&f, &p), Err(Error::Invalid.into()), "{name}");
     }
+    let held = |asset: &Address| c.holdings().iter().find(|h| h.asset == *asset).unwrap();
+    for asset in [&f.xlm, &f.risk] {
+        assert_eq!(held(asset).collateral, posted);
+    }
+    assert_eq!(execute(&f, &base), Ok(()));
+    for asset in [&f.xlm, &f.risk] {
+        assert_eq!(held(asset).collateral, posted - n);
+    }
+    f.donate(&f.risk, n);
     for asset in [&f.usdc, &f.risk] {
+        assert_eq!(held(asset).debt, owed);
         f.auth(&f.executor, "repay", (asset.clone(), n).into_val(e));
-        assert_eq!(c.try_repay(asset, &n), Err(Ok(Error::Invalid.into())));
+        assert_eq!(c.try_repay(asset, &n), Ok(Ok(())));
+        assert_eq!(held(asset).debt, owed - n);
     }
 }

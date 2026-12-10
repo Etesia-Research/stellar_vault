@@ -304,9 +304,10 @@ fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128) {
     if !c.borrowing && (2..=4).contains(&kind) {
         panic_with_error!(e, Error::BorrowingDisabled);
     }
-    // Supply, Collateral and Release name USDC; Borrow and Repay name XLM.
-    if (matches!(kind, 0 | 2 | 3) && *asset != c.usdc)
-        || (kind >= 4 && pricing::asset(e, asset).kind != AssetKind::Xlm)
+    // Supply and Collateral name USDC; Borrow names XLM. A reducing leg may name any pool asset, so that a position
+    // left by schema 1, which accepted any pool asset, can still be reduced.
+    if (matches!(kind, 0 | 2) && *asset != c.usdc)
+        || (kind == 4 && pricing::asset(e, asset).kind != AssetKind::Xlm)
     {
         panic_with_error!(e, Error::Invalid);
     }

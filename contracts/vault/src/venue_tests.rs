@@ -398,9 +398,12 @@ fn aquarius_step_whose_listed_pool_holds_an_unconfigured_token_fails_invalid_in_
     config
         .aqua_pools
         .push_back((tokens.clone(), v.hash.clone()));
-    e.mock_all_auths();
-    f.client().configure(&config);
-    e.mock_auths(&[]);
+    // Written to storage: `configure` refuses an entry that names an unconfigured token.
+    e.as_contract(&f.vault, || {
+        e.storage()
+            .instance()
+            .set(&crate::storage::Key::Config, &config)
+    });
     let h = Hop::Aqua(AquaHop {
         steps: vec![e, (tokens, v.hash.clone(), f.xlm.clone())],
         token_in: f.usdc.clone(),

@@ -33,8 +33,14 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
         }
     }
     e.storage().instance().set(&Key::Config, new);
-    // A published target indexes its weights by the asset list, so the executor must publish again.
-    if new.assets != old.assets {
+    // A published target indexes its weights by the asset list, and its weight rules were checked against the old
+    // borrowing flag, debt bound, pool and pool assets, so the executor must publish again.
+    if new.assets != old.assets
+        || new.borrowing != old.borrowing
+        || new.max_debt_bps != old.max_debt_bps
+        || new.pool != old.pool
+        || new.pool_assets != old.pool_assets
+    {
         e.storage().instance().remove(&Key::Target);
     }
     // A plan built under the old configuration no longer applies.

@@ -86,12 +86,37 @@ fn validate(e: &Env, config: &Config) {
         }
         previous = Some(a.address);
     }
-    if !usdc || (config.pool.is_none() && !config.pool_assets.is_empty()) {
+    // At most one XLM asset: the bounds of the XLM weight rule and of the debt bound are stated for one.
+    if !usdc
+        || (config.pool.is_none() && !config.pool_assets.is_empty())
+        || config
+            .assets
+            .iter()
+            .filter(|a| a.kind == AssetKind::Xlm)
+            .count()
+            > 1
+    {
         panic_with_error!(e, Error::Invalid);
     }
     for a in config.pool_assets.iter() {
         if !config.assets.iter().any(|x| x.address == a) {
             panic_with_error!(e, Error::Invalid);
+        }
+    }
+    // An Aquarius entry names at least two configured tokens in strictly ascending order: the Aquarius router refuses
+    // an unsorted list and a swap refuses a step naming an unconfigured token, so any other entry could never be used.
+    for (tokens, _) in config.aqua_pools.iter() {
+        if tokens.len() < 2 {
+            panic_with_error!(e, Error::Invalid);
+        }
+        let mut last: Option<Address> = None;
+        for t in tokens.iter() {
+            if last.as_ref().map(|l| *l >= t).unwrap_or(false)
+                || !config.assets.iter().any(|a| a.address == t)
+            {
+                panic_with_error!(e, Error::Invalid);
+            }
+            last = Some(t);
         }
     }
 }
