@@ -10,6 +10,7 @@ use soroban_sdk::{
         Address as _, AuthorizedFunction, AuthorizedInvocation, Events as _, MockAuth,
         MockAuthInvoke,
     },
+    xdr::{ContractEventBody, ContractEventType, ScAddress, ScVal, ScVec},
     Executable,
 };
 
@@ -84,6 +85,40 @@ fn events(f: &Fixture, a: &Address, expected: &[(&str, Val)]) -> Vec<(Address, V
         all.push_back((a.clone(), topics, *data));
     }
     all
+}
+/// Every event the last call recorded and kept, of every type but diagnostics, as (type, contract, topics, data): unlike
+/// `events().all()`, which keeps contract events only, this shows the host's system events.
+fn recorded(e: &Env) -> std::vec::Vec<(ContractEventType, ScVal, ScVal, ScVal)> {
+    let mut out = std::vec::Vec::new();
+    for h in e.host().get_events().unwrap().0 {
+        let ContractEventBody::V0(body) = h.event.body;
+        if !h.failed_call && h.event.type_ != ContractEventType::Diagnostic {
+            let contract = ScVal::Address(ScAddress::Contract(h.event.contract_id.unwrap()));
+            out.push((
+                h.event.type_,
+                contract,
+                ScVal::Vec(Some(ScVec(body.topics))),
+                body.data,
+            ));
+        }
+    }
+    out
+}
+/// `(type, contract, topics, data)` as `recorded` lists them.
+fn record_of(
+    e: &Env,
+    kind: ContractEventType,
+    contract: &Address,
+    topics: Vec<Val>,
+    data: Val,
+) -> (ContractEventType, ScVal, ScVal, ScVal) {
+    let scval = |v: Val| ScVal::try_from_val(e, &v).unwrap();
+    (
+        kind,
+        scval(contract.to_val()),
+        scval(topics.to_val()),
+        scval(data),
+    )
 }
 
 /// Test code. An adapter on `f`'s vault, not bound: `init_args` holds the vault only.
@@ -546,8 +581,10 @@ fn upgrade_needs_the_vault_admin_and_is_closed_by_the_vault_lock() {
     let args: Vec<Val> = (hash.clone(),).into_val(e);
     e.mock_auths(&[]);
     refused(e, call(e, &a, "upgrade", args.clone()), &f.admin);
+    assert_eq!(e.events().all(), events(&f, &a, &[]));
     for who in [&f.executor, &f.guardian, &f.user] {
         refused(e, run(&f, who, &a, "upgrade", args.clone(), &[]), &f.admin);
+        assert_eq!(e.events().all(), events(&f, &a, &[]));
     }
     f.auth(&f.admin, "lock", ().into_val(e));
     f.client().lock();
@@ -555,6 +592,7 @@ fn upgrade_needs_the_vault_admin_and_is_closed_by_the_vault_lock() {
         run(&f, &f.admin, &a, "upgrade", args, &[]),
         Err(StrategyError::NotAuthorized.into())
     );
+    assert_eq!(e.events().all(), events(&f, &a, &[]));
     assert_eq!(a.executable(), code);
 }
 #[test]
@@ -579,7 +617,33 @@ fn an_upgrade_by_the_vault_admin_replaces_the_code_and_keeps_the_binding() {
     let args: Vec<Val> = (hash.clone(),).into_val(e);
     assert_eq!(run(&f, &f.admin, &a, "upgrade", args.clone(), &[]), Ok(()));
     assert_eq!(e.auths(), authorized(&f, &f.admin, &a, "upgrade", args));
-    assert_eq!(e.events().all().filter_by_contract(&a), events(&f, &a, &[]));
+    // Every event of the call: the host's `executable_update` system event (topics the old and the new executable,
+    // data empty), then the adapter's `upgrade` event with the new hash as data. `events().all()` shows the second only.
+    assert_eq!(
+        e.events().all(),
+        events(&f, &a, &[("upgrade", hash.clone().into_val(e))])
+    );
+    let Some(Executable::Wasm(old)) = code.clone() else {
+        panic!("not a WASM executable")
+    };
+    let wasm =
+        |h: &BytesN<32>| -> Val { vec![e, Symbol::new(e, "Wasm").to_val(), h.to_val()].to_val() };
+    let system: Vec<Val> =
+        (Symbol::new(e, "executable_update"), wasm(&old), wasm(&hash)).into_val(e);
+    let topics: Vec<Val> = (String::from_str(e, "Etesia"), symbol_short!("upgrade")).into_val(e);
+    assert_eq!(
+        recorded(e),
+        std::vec![
+            record_of(
+                e,
+                ContractEventType::System,
+                &a,
+                system,
+                Vec::<Val>::new(e).to_val()
+            ),
+            record_of(e, ContractEventType::Contract, &a, topics, hash.to_val()),
+        ]
+    );
     assert_ne!(code, a.executable());
     assert_eq!(a.executable(), Some(Executable::Wasm(hash)));
     assert_eq!(strategy.balance(&dfx), held);
@@ -667,6 +731,9 @@ fn the_adapter_works_across_a_vault_upgrade() {
     let f = Fixture::from_wasm(VAULT_WASM, false, false);
     let e = &f.e;
     let (a, dfx) = stack(&f);
+    // A second adapter, not bound, created before the vault's upgrade: its constructor reads the vault's gated
+    // `query_asset`.
+    let second = unbound(&f);
     let strategy = AdapterClient::new(e, &a);
     let amount = 100_000_000;
     assert_eq!(deposit(&f, &dfx, amount, false), Ok(()));
@@ -679,17 +746,50 @@ fn the_adapter_works_across_a_vault_upgrade() {
     let hash = e.deployer().upload_contract_wasm(VAULT_WASM_3);
     f.auth(&f.admin, "upgrade", (hash.clone(),).into_val(e));
     f.client().upgrade(&hash);
-    // Until the migration the vault's entry points revert, and the adapter's `upgrade` with them.
+    // Until the migration the vault's gated entry points revert: the DeFindex deposit, at the adapter's `balance`.
     assert_eq!(deposit(&f, &dfx, amount, false), Err(Error::Schema.into()));
+    // The vault's `authority()` and `locked()` are outside the gate (piece 08), so the adapter's `upgrade` passes in the
+    // window for the vault admin and is refused, for the admin's missing authorization, to every other caller.
+    let native = a.executable();
     let code = e.deployer().upload_contract_wasm(ADAPTER_WASM);
+    let args: Vec<Val> = (code.clone(),).into_val(e);
+    e.mock_auths(&[]);
+    refused(e, call(e, &a, "upgrade", args.clone()), &f.admin);
+    for who in [&f.executor, &f.guardian, &f.user] {
+        refused(e, run(&f, who, &a, "upgrade", args.clone(), &[]), &f.admin);
+    }
+    assert_eq!(a.executable(), native);
+    assert_eq!(run(&f, &f.admin, &a, "upgrade", args.clone(), &[]), Ok(()));
+    assert_eq!(e.auths(), authorized(&f, &f.admin, &a, "upgrade", args));
     assert_eq!(
-        run(&f, &f.admin, &a, "upgrade", (code,).into_val(e), &[]),
+        e.events().all(),
+        events(&f, &a, &[("upgrade", code.clone().into_val(e))])
+    );
+    assert_eq!(a.executable(), Some(Executable::Wasm(code)));
+    // `bind`, which reads only `authority()`, binds the second adapter in the window too (`bind` asserts the admin's
+    // exact authorization); its `balance` reaches the gated vault and reverts until the migration.
+    let other = Address::generate(e);
+    bind(&f, &second, &other);
+    assert_eq!(
+        call(e, &second, "balance", (&other,).into_val(e)),
         Err(Error::Schema.into())
     );
     f.auth(&f.admin, "migrate", (config.clone(),).into_val(e));
     f.client().migrate(&config);
     assert_eq!(f.client().schema_version(), 3);
     assert_eq!(strategy.balance(&dfx), before);
+    // The window's binding is the second adapter's one binding.
+    let second = AdapterClient::new(e, &second);
+    assert_eq!(second.balance(&other), 0);
+    assert_eq!(
+        second.try_balance(&dfx),
+        Err(Ok(StrategyError::NotAuthorized))
+    );
+    let args: Vec<Val> = (&dfx,).into_val(e);
+    assert_eq!(
+        run(&f, &f.admin, &second.address, "bind", args, &[]),
+        Err(StrategyError::NotAuthorized.into())
+    );
     assert_eq!(deposit(&f, &dfx, amount, false), Ok(()));
     assert_eq!(
         rebalance(&f, &dfx, defindex::Instruction::Invest(a.clone(), amount)),
@@ -700,4 +800,302 @@ fn the_adapter_works_across_a_vault_upgrade() {
     let shares = defindex::Client::new(e, &dfx).balance(&f.user);
     assert_eq!(withdraw(&f, &dfx, shares), Ok(()));
     assert!(strategy.balance(&dfx) < amount / 100);
+}
+#[test]
+fn every_address_but_the_bound_parent_is_refused_on_balance_deposit_and_withdraw() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let (a, dfx) = stack(&f);
+    assert_eq!(deposit(&f, &dfx, SEED_ASSETS, false), Ok(()));
+    assert_eq!(
+        rebalance(
+            &f,
+            &dfx,
+            defindex::Instruction::Invest(a.clone(), SEED_ASSETS)
+        ),
+        Ok(())
+    );
+    let strategy = AdapterClient::new(e, &a);
+    assert_eq!(strategy.balance(&dfx), SEED_ASSETS);
+    let other = Address::generate(e);
+    let callers = [&other, &f.admin, &f.executor, &f.guardian, &f.user];
+    let state = || {
+        let mut out = std::vec![usdc(&f, &a), usdc(&f, &dfx), f.client().balance(&a)];
+        out.extend(callers.iter().map(|who| usdc(&f, who)));
+        out
+    };
+    let before = state();
+    let refusal = Err(StrategyError::NotAuthorized.into());
+    // The binding names one parent, the DeFindex vault; every other address, each with its own exact authorization of
+    // the call, gets `NotAuthorized`.
+    for who in callers {
+        e.mock_auths(&[]);
+        assert_eq!(call(e, &a, "balance", (who,).into_val(e)), refusal);
+        let transfer = MockAuthInvoke {
+            contract: &f.usdc,
+            fn_name: "transfer",
+            args: (who, &a, SEED_ASSETS).into_val(e),
+            sub_invokes: &[],
+        };
+        let args = (SEED_ASSETS, who).into_val(e);
+        assert_eq!(run(&f, who, &a, "deposit", args, &[transfer]), refusal);
+        let args = (SEED_ASSETS, who, who).into_val(e);
+        assert_eq!(run(&f, who, &a, "withdraw", args, &[]), refusal);
+    }
+    assert_eq!(state(), before);
+    assert_eq!(strategy.balance(&dfx), SEED_ASSETS);
+}
+#[test]
+fn withdraw_refuses_to_pay_the_etesia_vault_or_the_adapter() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let (a, dfx) = stack(&f);
+    assert_eq!(deposit(&f, &dfx, SEED_ASSETS, false), Ok(()));
+    assert_eq!(
+        rebalance(
+            &f,
+            &dfx,
+            defindex::Instruction::Invest(a.clone(), SEED_ASSETS)
+        ),
+        Ok(())
+    );
+    let strategy = AdapterClient::new(e, &a);
+    let amount = SEED_ASSETS / 10;
+    assert!(amount <= f.client().max_withdraw(&a));
+    let state = || {
+        (
+            usdc(&f, &a),
+            usdc(&f, &dfx),
+            usdc(&f, &f.vault),
+            f.client().balance(&a),
+        )
+    };
+    let before = state();
+    // Called by its parent, the DeFindex vault (the invoker, so its `require_auth` holds with no mocked entry).
+    e.mock_auths(&[]);
+    for to in [&f.vault, &a] {
+        assert_eq!(
+            e.as_contract(&dfx, || strategy.try_withdraw(&amount, &dfx, to)),
+            Err(Ok(StrategyError::NotAuthorized))
+        );
+        assert_eq!(state(), before);
+    }
+    // The same call paying the parent passes.
+    assert_eq!(
+        e.as_contract(&dfx, || strategy.try_withdraw(&amount, &dfx, &dfx)),
+        Ok(Ok(SEED_ASSETS - amount))
+    );
+    assert_eq!(usdc(&f, &dfx) - before.1, amount);
+}
+/// Test code: a stand-in for the Etesia vault that pays a `withdraw`'s receiver the amount asked plus the stored
+/// `extra` (negative pays short), from USDC it holds; it values one share at one USDC unit and lets the adapter withdraw
+/// all it holds. The real vault never pays anything but the amount asked, so the adapter's check of the receiver's
+/// balance (`ExternalError`, 422) can only be reached through a vault that misbehaves.
+#[contract]
+pub struct MisPayingVault;
+#[contractimpl]
+impl MisPayingVault {
+    pub fn __constructor(e: Env, asset: Address, authority: Address, held: i128) {
+        let store = e.storage().instance();
+        store.set(&symbol_short!("asset"), &asset);
+        store.set(&symbol_short!("authority"), &authority);
+        store.set(&symbol_short!("held"), &held);
+        store.set(&symbol_short!("extra"), &0i128);
+    }
+    pub fn query_asset(e: Env) -> Address {
+        e.storage().instance().get(&symbol_short!("asset")).unwrap()
+    }
+    pub fn authority(e: Env) -> Address {
+        e.storage()
+            .instance()
+            .get(&symbol_short!("authority"))
+            .unwrap()
+    }
+    pub fn balance(e: Env, _id: Address) -> i128 {
+        e.storage().instance().get(&symbol_short!("held")).unwrap()
+    }
+    pub fn convert_to_assets(_e: Env, shares: i128) -> i128 {
+        shares
+    }
+    pub fn max_withdraw(e: Env, owner: Address) -> i128 {
+        Self::balance(e, owner)
+    }
+    pub fn withdraw(
+        e: Env,
+        assets: i128,
+        receiver: Address,
+        owner: Address,
+        _operator: Address,
+    ) -> i128 {
+        let store = e.storage().instance();
+        let extra: i128 = store.get(&symbol_short!("extra")).unwrap();
+        let held = Self::balance(e.clone(), owner);
+        store.set(&symbol_short!("held"), &(held - assets));
+        TokenClient::new(&e, &Self::query_asset(e.clone())).transfer(
+            &e.current_contract_address(),
+            &receiver,
+            &(assets + extra),
+        );
+        assets
+    }
+}
+#[test]
+fn withdraw_returns_external_error_unless_the_receiver_gets_exactly_the_amount() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let held = 10 * SEED_ASSETS;
+    let vault = e.register(MisPayingVault, (&f.usdc, &f.admin, held));
+    e.mock_all_auths();
+    soroban_sdk::token::StellarAssetClient::new(e, &f.usdc).mint(&vault, &held);
+    e.mock_auths(&[]);
+    // The real adapter on the stand-in, bound by the stand-in's `authority()`, the vault admin, to the user.
+    let args: Vec<Val> = vec![e, vault.clone().into_val(e)];
+    let a = e.register(Adapter, (&f.usdc, args));
+    bind(&f, &a, &f.user);
+    let amount = SEED_ASSETS;
+    let args: Vec<Val> = (amount, &f.user, &f.user).into_val(e);
+    let state = || (usdc(&f, &f.user), usdc(&f, &vault), usdc(&f, &a));
+    let before = state();
+    for extra in [-1i128, 1] {
+        e.as_contract(&vault, || {
+            e.storage().instance().set(&symbol_short!("extra"), &extra)
+        });
+        assert_eq!(
+            run(&f, &f.user, &a, "withdraw", args.clone(), &[]),
+            Err(StrategyError::ExternalError.into())
+        );
+        assert_eq!(state(), before);
+        assert_eq!(AdapterClient::new(e, &a).balance(&f.user), held);
+    }
+    e.as_contract(&vault, || {
+        e.storage().instance().set(&symbol_short!("extra"), &0i128)
+    });
+    assert_eq!(run(&f, &f.user, &a, "withdraw", args.clone(), &[]), Ok(()));
+    assert_eq!(e.auths(), authorized(&f, &f.user, &a, "withdraw", args));
+    assert_eq!(state(), (before.0 + amount, before.1 - amount, before.2));
+    assert_eq!(AdapterClient::new(e, &a).balance(&f.user), held - amount);
+}
+#[test]
+fn harvest_states_the_price_per_share_at_par_and_after_a_known_gain() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let (a, dfx) = stack(&f);
+    // 9,000 USDC through DeFindex into the adapter: the Etesia vault's equity is 10,000 USDC, its seed included, and
+    // its share supply 10^16 units (12 decimals). No time passes: no management fee accrues.
+    assert_eq!(deposit(&f, &dfx, 9 * SEED_ASSETS, false), Ok(()));
+    assert_eq!(
+        rebalance(
+            &f,
+            &dfx,
+            defindex::Instruction::Invest(a.clone(), 9 * SEED_ASSETS)
+        ),
+        Ok(())
+    );
+    let harvested = |price_per_share: i128| {
+        let args = harvest(&f, &f.executor, None);
+        assert_eq!(
+            run(&f, &f.executor, &a, "harvest", args.clone(), &[]),
+            Ok(())
+        );
+        assert_eq!(e.auths(), authorized(&f, &f.executor, &a, "harvest", args));
+        let event = HarvestEvent {
+            amount: 0,
+            from: f.executor.clone(),
+            price_per_share,
+        };
+        assert_eq!(
+            e.events().all().filter_by_contract(&a),
+            events(&f, &a, &[("harvest", event.into_val(e))])
+        );
+    };
+    // At par: one USDC per whole share, at 12 decimals.
+    harvested(1_000_000_000_000);
+    // A gain of 1,000 USDC: equity 11,000. The 10% performance fee takes 100 USDC of it, in shares minted to the fee
+    // recipient, so a whole share is worth (11,000 - 100) / 10,000 = 1.09 USDC. In integers: the fee shares are
+    // 10^27 x 10^16 / (11,000 x 10^25 - 10^27), floored, = 91,743,119,266,055, and 10^17 x 11,000 x 10^7 over the
+    // supply 10,091,743,119,266,055, floored, is 1,090,000,000,000.
+    f.donate(&f.usdc, SEED_ASSETS);
+    harvested(1_090_000_000_000);
+}
+#[test]
+fn bind_publishes_its_parent_and_a_refused_bind_publishes_nothing() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let a = unbound(&f);
+    let dfx = created(&f, &a);
+    let args: Vec<Val> = (&dfx,).into_val(e);
+    e.mock_auths(&[]);
+    refused(e, call(e, &a, "bind", args.clone()), &f.admin);
+    assert_eq!(e.events().all(), events(&f, &a, &[]));
+    refused(e, run(&f, &f.executor, &a, "bind", args, &[]), &f.admin);
+    assert_eq!(e.events().all(), events(&f, &a, &[]));
+    // `bind` asserts the vault admin's exact authorization. Every event of the call, of every type: the adapter's `bind`
+    // event only.
+    bind(&f, &a, &dfx);
+    assert_eq!(
+        e.events().all(),
+        events(&f, &a, &[("bind", dfx.clone().into_val(e))])
+    );
+    let topics: Vec<Val> = (String::from_str(e, "Etesia"), symbol_short!("bind")).into_val(e);
+    assert_eq!(
+        recorded(e),
+        std::vec![record_of(
+            e,
+            ContractEventType::Contract,
+            &a,
+            topics,
+            dfx.to_val()
+        )]
+    );
+    let args: Vec<Val> = (Address::generate(e),).into_val(e);
+    for who in [&f.admin, &f.user] {
+        assert_eq!(
+            run(&f, who, &a, "bind", args.clone(), &[]),
+            Err(StrategyError::NotAuthorized.into())
+        );
+        assert_eq!(e.events().all(), events(&f, &a, &[]));
+    }
+}
+#[test]
+fn vault_and_parent_answer_without_authorization_and_write_nothing_before_and_after_the_binding() {
+    use etesia_vault::testutils::invoked;
+    use soroban_sdk::testutils::storage::Instance as _;
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let a = unbound(&f);
+    let dfx = created(&f, &a);
+    let c = AdapterClient::new(e, &a);
+    // Ledgers pass until the adapter's instance lifetime is under the threshold of its extension (172,800): an
+    // extension would show in it.
+    let ttl = || e.as_contract(&a, || e.storage().instance().get_ttl());
+    f.advance(0, ttl() - 100_000);
+    assert_eq!(ttl(), 100_000);
+    // The adapter's instance storage and lifetime, its USDC and its Etesia shares.
+    let state = || {
+        let all = e.as_contract(&a, || e.storage().instance().all());
+        (all, ttl(), usdc(&f, &a), f.client().balance(&a))
+    };
+    // Each view, called with no authorization at all: what it answers, and that it took no authorization, published
+    // nothing, called nothing (no call of the vault) and changed nothing.
+    let viewed = |parent: Result<Address, StrategyError>| {
+        let before = state();
+        e.mock_auths(&[]);
+        assert_eq!(c.vault(), f.vault);
+        assert_eq!(e.auths(), std::vec![]);
+        assert_eq!(e.events().all(), events(&f, &a, &[]));
+        assert_eq!(invoked(e, &f.vault), std::vec![]);
+        let answer = match c.try_parent() {
+            Ok(Ok(p)) => Ok(p),
+            Err(Ok(err)) => Err(err),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(answer, parent);
+        assert_eq!(e.auths(), std::vec![]);
+        assert_eq!(e.events().all(), events(&f, &a, &[]));
+        assert_eq!(invoked(e, &f.vault), std::vec![]);
+        assert_eq!(state(), before);
+    };
+    viewed(Err(StrategyError::NotInitialized));
+    bind(&f, &a, &dfx);
+    viewed(Ok(dfx));
 }

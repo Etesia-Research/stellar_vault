@@ -232,8 +232,9 @@ impl Adapter {
             return Err(StrategyError::NotAuthorized);
         }
         VaultClient::new(&e, &b.vault).authority().require_auth();
-        b.parent = Some(parent);
+        b.parent = Some(parent.clone());
         e.storage().instance().set(&Key::Binding, &b);
+        publish(&e, symbol_short!("bind"), parent);
         Ok(())
     }
     pub fn upgrade(e: Env, new_wasm_hash: BytesN<32>) -> Result<(), StrategyError> {
@@ -243,8 +244,15 @@ impl Adapter {
             return Err(StrategyError::NotAuthorized);
         }
         e.deployer()
-            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
+            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash.clone()));
+        publish(&e, symbol_short!("upgrade"), new_wasm_hash);
         Ok(())
+    }
+    pub fn vault(e: Env) -> Address {
+        binding(&e).vault
+    }
+    pub fn parent(e: Env) -> Result<Address, StrategyError> {
+        parent(&binding(&e)).cloned()
     }
 }
 

@@ -14,6 +14,7 @@ enum Condition {
     Stale,
     Reward,
     Foreign,
+    Insolvent,
 }
 /// The adapter and its DeFindex vault over an Etesia vault with a pool position on the double (USDC supply and
 /// collateral, XLM debt, the borrowed XLM held), 9,000 USDC of the user's invested in the adapter and 100 idle in the
@@ -64,6 +65,8 @@ fn book(condition: Condition) -> (Fixture, Address, Address) {
             p.collateral.set(3, 1);
             e.storage().persistent().set(&f.vault, &p);
         }),
+        // The XLM debt raised from 100 to 20,000, at one USD per XLM: equity 10,000 + 600 - 19,900 < 0.
+        Condition::Insolvent => f.positions(100 * U, 500 * U, 20_000 * U),
     }
     (f, a, dfx)
 }
@@ -149,5 +152,25 @@ fn a_stale_mark_and_a_foreign_position_revert_the_five_defindex_calls_and_move_n
             assert_eq!(called, reached[..1], "{condition:?} {name}");
             assert_eq!(balances(&f, &a, &dfx), before, "{condition:?} {name}");
         }
+    }
+}
+
+#[test]
+fn insolvency_reverts_the_adapter_balance_and_the_five_defindex_calls_and_moves_nothing() {
+    let (f, a, dfx) = book(Condition::Insolvent);
+    assert_eq!(f.client().total_assets(), -9_300 * U);
+    // The adapter's `balance`, called by its parent: the Etesia vault's `convert_to_assets` reverts.
+    f.e.mock_auths(&[]);
+    assert_eq!(
+        call(&f.e, &a, "balance", (&dfx,).into_val(&f.e)),
+        Err(Error::Insolvent.into())
+    );
+    let before = balances(&f, &a, &dfx);
+    let calls = five(&f, &a, &dfx);
+    for ((name, (r, called)), (_, reached)) in calls.into_iter().zip(REACHED) {
+        // The Etesia vault's error, raised in the first adapter call each one makes.
+        assert_eq!(r, Err(Error::Insolvent.into()), "{name}");
+        assert_eq!(called, reached[..1], "{name}");
+        assert_eq!(balances(&f, &a, &dfx), before, "{name}");
     }
 }
