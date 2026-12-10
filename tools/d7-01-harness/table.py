@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Markdown table of measure.py runs: per row, each resource in simulation and applied, as a percentage of the
+mainnet per-transaction limit; the row's binding resource (the highest percentage, either side) in bold.
+
+usage: table.py <run.json> [<run.json> ...] [--raw]     (--raw: also the figures themselves)
+       table.py --diff <base run.json> <other run.json>   (per row: other minus base)
+       table.py --compare <base run.json> [<fix run.json>] [--c1 <C1 run.json>]
+                (per row: base and fix side by side, fix minus base, and C1's row of the same shape; binding resource
+                and headroom of each)
+"""
+import json
+from pathlib import Path
+import sys
+
+# C1 rows (run r2, default build) whose shape a release1 row repeats: the same call over the same venue.
+C1_SAME = ('setup-buy-ustry-1', 'setup-buy-ustry-2', 'setup-supply', 'open-next-soroswap', 'close-part-soroswap')
+SHOWN = ('instructions', 'memory', 'event bytes', 'footprint entries', 'write entries')
+LIMITS = {'instructions': 400_000_000, 'memory': 41_943_040, 'disk-read entries': 200, 'footprint entries': 400, 'write entries': 200,
+          'disk-read bytes': 200_000, 'write bytes': 132_096, 'event bytes': 16_384, 'tx size': 132_096}
+# The simulation's shadow budget under the mainnet limits (soroban-simulation 30.0.0: 10 x instructions, 2 x memory).
+# Simulation only; kept apart from LIMITS so that the binding resource stays a mainnet limit.
+SHADOW_LIMITS = {'sim shadow instructions': 10 * 400_000_000, 'sim shadow memory': 2 * 41_943_040}
+
+
+def pairs(row):
+    """{resource: (simulation, applied)}; None where a side has no figure."""
+    s, a = row['simulation'], row['applied'] or {}
+    fp = None if s.get('footprint_read_only') is None else s['footprint_read_only'] + s['footprint_read_write']
+    memory = s.get('lift_memory_bytes') if s.get('from_lift') else s.get('memory_bytes')  # a budget failure: --lift's figure
+    return {'instructions': (s.get('instructions'), a.get('cpu_insn')), 'memory': (memory, a.get('mem_byte')),
+            'disk-read entries': (s.get('disk_read_entries'), None), 'footprint entries': (fp, a.get('read_entry')),
+            'write entries': (s.get('footprint_read_write'), a.get('write_entry')),
+            'disk-read bytes': (s.get('disk_read_bytes'), a.get('ledger_read_byte')),
+            'write bytes': (s.get('write_bytes'), a.get('ledger_write_byte')), 'event bytes': (s.get('event_bytes'), a.get('emit_event_byte')),
+            'tx size': (s.get('envelope_bytes'), a.get('envelope_bytes'))}
+
+
+def shadow(row):
+    """{resource: simulation figure} of the shadow budget; None where the run did not record it (before simmem had it).
+    A row whose default simulation failed carries --lift's figures (shadow_from 'lift')."""
+    s = (row or {}).get('simulation') or {}
+    return {'sim shadow instructions': s.get('shadow_instructions'), 'sim shadow memory': s.get('shadow_memory_bytes')}
+
+
+def shadow_headroom(row):
+    v = max((x for x in (pct(shadow(row)[k], SHADOW_LIMITS[k]) for k in SHADOW_LIMITS) if x is not None), default=None)
+    exceeded = ((row or {}).get('simulation') or {}).get('shadow_exceeded')
+    return '–' if v is None and not exceeded else (f'exceeded ({exceeded}) by default' + (f'; --lift {fmt(v)}' if v is not None else '')
+                                                    if exceeded else f'{fmt(v)}, {fmt(100 - v)} free')
+
+
+def pct(v, limit):
+    return None if v is None else 100 * v / limit
+
+
+def fmt(p):
+    return '–' if p is None else (f'{p:.2f}%' if p < 10 else f'{p:.1f}%')
+
+
+def table(run, raw=False):
+    lines = [f"### {run.get('profile', run.get('variant'))} (run `{run['run_label']}`, node {run['node']})", '',
+             '| # | row | sim | applied | ' + ' | '.join(LIMITS) + ' | binding | ' + ' | '.join(SHADOW_LIMITS) + ' | sim shadow headroom |',
+             '|---|---|---|---|' + '---|' * len(LIMITS) + '---|' + '---|' * len(SHADOW_LIMITS) + '---|']
+    notes = []
+    for row in run['rows']:
+        p = pairs(row)
+        shares = {k: (pct(s, LIMITS[k]), pct(a, LIMITS[k])) for k, (s, a) in p.items()}
+        best = max(((v, k) for k, sa in shares.items() for v in sa if v is not None), default=(None, None))
+        cells = []
+        for k, (s, a) in shares.items():
+            text = f'{fmt(s)} / {fmt(a)}'
+            cells.append(f'**{text}**' if k == best[1] else text)
+        sim = 'ok' if row['simulation']['node_ok'] else ', '.join(row['simulation']['node_error_codes']) or 'error'
+        if row['simulation'].get('budget_failure'):
+            sim += ' (budget; figures from simmem --lift)'
+        applied = row['applied'] or {}
+        status = applied.get('status') or ('not sent' if not applied else 'refused')
+        if applied.get('sent_from') == 'lifted':
+            status += ' (lifted)'
+        name = row['row']
+        if row.get('declared_limit_exceeded'):
+            name += ' †'
+            notes.append(f"† `{row['row']}`: first send failed on its own declared resources {json.dumps(row['declared_limit_exceeded']['short'])}; "
+                         f"the applied figures are the resend with {row['declared_limit_exceeded']['leeway']['instruction_leeway']:,} instructions of leeway.")
+        for f in row.get('footprint_failure') or []:
+            if not name.endswith(' ‡'):
+                name += ' ‡'
+            notes.append(f"‡ `{row['row']}` attempt {f['attempt']}: applied {f['status']} outside its footprint (simulated at ledger "
+                         f"{f['simulation_ledger']}, close time {f['simulation_close_time']}; applied at ledger {f['apply_ledger']}, close time "
+                         f"{f['apply_close_time']}; {f['core_metrics'].get('cpu_insn', 0):,} instructions); simulated and sent again, the figures "
+                         'are those of the attempt that applied.')
+        if row.get('rule'):
+            name += f" ({'passes' if row['rule']['passes_in_simulation'] else 'error ' + str(row['rule']['error_code']) + ' ' + str(row['rule']['vault_error'])})"
+        if 'value' in row:
+            name += f" (value {row['value']:,})"
+        lines.append(f"| {row['n']} | {name} | {sim} | {status} | " + ' | '.join(cells) + f' | {best[1] or "–"} | '
+                     + ' | '.join(fmt(pct(v, SHADOW_LIMITS[k])) for k, v in shadow(row).items()) + f' | {shadow_headroom(row)} |')
+    lines += ['', 'Each cell: simulation / applied, % of the mainnet limit. Simulation: the declared (adjusted) figures of the '
+              "node's simulateTransaction; memory is simmem's recording-mode figure; disk-read entries are the footprint's classic "
+              'keys (no applied counterpart); applied: core_metrics (footprint entries = read_entry), envelope size. Limits: ' +
+              ', '.join(f'{k} {v:,}' for k, v in LIMITS.items()) + '. Sim shadow: the simulation\'s shadow budget (simmem), % of ' +
+              ', '.join(f'{k} {v:,}' for k, v in SHADOW_LIMITS.items()) + '; a row whose default simulation failed shows --lift\'s figures.']
+    if notes:
+        lines += [''] + notes
+    if raw:
+        lines += ['', '| # | row | ' + ' | '.join(LIMITS) + ' |', '|---|---|' + '---|' * len(LIMITS)]
+        for row in run['rows']:
+            p = pairs(row)
+            lines.append(f"| {row['n']} | {row['row']} | " + ' | '.join(
+                f"{'–' if s is None else f'{s:,}'} / {'–' if a is None else f'{a:,}'}" for s, a in p.values()) + ' |')
+    return '\n'.join(lines)
+
+
+def diff(base, other):
+    """Per row present in both runs (same row name): other minus base."""
+    rows = {r['row']: r for r in base['rows']}
+    keys = (('instructions (sim)', 'simulation', 'instructions'), ('memory (sim)', 'simulation', 'memory_bytes'),
+            ('cpu_insn (applied)', 'applied', 'cpu_insn'), ('mem_byte (applied)', 'applied', 'mem_byte'),
+            ('event bytes (sim)', 'simulation', 'event_bytes'), ('read_entry (applied)', 'applied', 'read_entry'),
+            ('write_entry (applied)', 'applied', 'write_entry'))
+    lines = [f"### {other.get('profile', other.get('variant'))} minus {base.get('profile', base.get('variant'))}", '', '| row | ' + ' | '.join(k for k, _, _ in keys) + ' |',
+             '|---|' + '---|' * len(keys)]
+    for r in other['rows']:
+        b = rows.get(r['row'])
+        if not b:
+            continue
+        cells = []
+        for _, side, k in keys:
+            x, y = (b[side] or {}).get(k), (r[side] or {}).get(k)
+            cells.append('–' if x is None or y is None else f'{y - x:+,}' + (f' ({100 * (y - x) / x:+.1f}%)' if x else ''))
+        lines.append(f"| {r['row']} | " + ' | '.join(cells) + ' |')
+    return '\n'.join(lines)
+
+
+def binding(row):
+    """(highest share of a limit on either side, its resource) over every limit; (None, None) without figures."""
+    return max(((pct(v, LIMITS[k]), k) for k, sa in pairs(row).items() for v in sa if v is not None), default=(None, None))
+
+
+def side(row, k):
+    if not row:
+        return '–'
+    s, a = pairs(row)[k]
+    return f'{fmt(pct(s, LIMITS[k]))} / {fmt(pct(a, LIMITS[k]))}'
+
+
+def status(row):
+    if not row:
+        return '–'
+    sim = 'ok' if row['simulation']['node_ok'] else ', '.join(row['simulation']['node_error_codes']) or 'error'
+    if row['simulation'].get('budget_failure'):
+        sim += ' (simulation figures from simmem --lift)'
+    return f"{sim} / {(row['applied'] or {}).get('status') or 'not sent'}"
+
+
+def compare(base, fix=None, c1=None):
+    """Per row of `base`: each resource of SHOWN for base, fix and C1 (C1 only on the rows of C1_SAME), and fix minus
+    base in units; then the binding resource (over every limit) and its headroom for each."""
+    fixed = {r['row']: r for r in fix['rows']} if fix else {}
+    old = {r['row']: r for r in c1['rows'] if r['row'] in C1_SAME} if c1 else {}
+    name = lambda run: f"`{run['run_label']}` ({run.get('profile', run.get('variant'))}, node {run['node']})" if run else 'none'
+    lines = [f"### base {name(base)}, fix {name(fix)}, C1 {name(c1)}", '',
+             '| # | row | resource | base | fix | fix − base | C1 |', '|---|---|---|---|---|---|---|']
+    for row in base['rows']:
+        f, c = fixed.get(row['row']), old.get(row['row'])
+        for k in SHOWN:
+            delta = '–'
+            if f:
+                (bs, ba), (fs, fa) = pairs(row)[k], pairs(f)[k]
+                delta = ' / '.join('–' if x is None or y is None else f'{y - x:+,}' for x, y in ((bs, fs), (ba, fa)))
+            lines.append(f"| {row['n']} | {row['row']} | {k} | {side(row, k)} | {side(f, k)} | {delta} | {side(c, k)} |")
+        for k in SHADOW_LIMITS:
+            sh = lambda x: '–' if not x or shadow(x)[k] is None else f'{fmt(pct(shadow(x)[k], SHADOW_LIMITS[k]))} / –'
+            bs, fs = shadow(row)[k], shadow(f)[k] if f else None
+            delta = '–' if bs is None or fs is None else f'{fs - bs:+,} / –'
+            lines.append(f"| {row['n']} | {row['row']} | {k} | {sh(row)} | {sh(f)} | {delta} | {sh(c)} |")
+    lines += ['', '| # | row | base: sim / applied | base: binding, headroom | base: sim shadow | fix: sim / applied | fix: binding, headroom | '
+              'fix: sim shadow | C1: binding, headroom |', '|---|---|---|---|---|---|---|---|---|']
+    for row in base['rows']:
+        f, c = fixed.get(row['row']), old.get(row['row'])
+        cells = []
+        for x in (row, f, c):
+            v, k = binding(x) if x else (None, None)
+            cells.append('–' if v is None else f'{k} {fmt(v)}, {fmt(100 - v)} free')
+        lines.append(f"| {row['n']} | {row['row']} | {status(row)} | {cells[0]} | {shadow_headroom(row)} | {status(f)} | {cells[1]} | "
+                     f"{shadow_headroom(f)} | {cells[2]} |")
+    lines += ['', 'Cells: simulation / applied, % of the mainnet limit; fix − base in units (simulation / applied). Binding: the '
+              'resource with the highest share of its limit on either side, over every limit (' + ', '.join(f'{k} {v:,}' for k, v in LIMITS.items()) +
+              '); headroom: the share of that limit left free. Event bytes in simulation are the events alone; applied, the events '
+              'and the return value. C1: the row of the same name in C1 run r2 (default build: the D7-01 prototypes, target v2, '
+              'a different vault state), only where the shape is the same: ' + ', '.join(f'`{r}`' for r in C1_SAME) + '. Sim shadow: '
+              'the simulation\'s shadow budget (simmem), simulation only, % of ' + ', '.join(f'{k} {v:,}' for k, v in SHADOW_LIMITS.items()) +
+              ' (the mainnet limits x 10 and x 2); a row whose default simulation failed shows --lift\'s figures; it is not part of the '
+              'binding resource.']
+    return '\n'.join(lines)
+
+
+if __name__ == '__main__':
+    argv = sys.argv[1:]
+    c1 = None
+    if '--c1' in argv:
+        i = argv.index('--c1')
+        c1 = json.loads(Path(argv[i + 1]).read_text())
+        del argv[i:i + 2]
+    args = [a for a in argv if not a.startswith('--')]
+    runs = [json.loads(Path(f).read_text()) for f in args]
+    if '--compare' in argv:
+        print(compare(runs[0], runs[1] if len(runs) > 1 else None, c1))
+    elif '--diff' in sys.argv:  # table.py --diff <base run.json> <other run.json>
+        print(diff(*runs))
+    else:
+        print('\n\n'.join(table(run, '--raw' in sys.argv) for run in runs))
