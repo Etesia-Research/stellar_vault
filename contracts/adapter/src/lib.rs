@@ -41,7 +41,6 @@ pub trait VaultInterface {
     fn deposit(e: Env, assets: i128, receiver: Address, from: Address, operator: Address) -> i128;
     fn withdraw(e: Env, assets: i128, receiver: Address, owner: Address, operator: Address)
         -> i128;
-    fn max_withdraw(e: Env, owner: Address) -> i128;
     fn executor(e: Env) -> Address;
     fn authority(e: Env) -> Address;
     fn locked(e: Env) -> bool;
@@ -181,11 +180,15 @@ impl DeFindexStrategyTrait for Adapter {
         }
         let vault = VaultClient::new(&e, &b.vault);
         let this = e.current_contract_address();
-        if amount > vault.max_withdraw(&this) {
-            return Err(StrategyError::InsufficientBalance);
-        }
         let before = TokenClient::new(&e, &b.asset).balance(&to);
-        vault.withdraw(&amount, &to, &this, &this);
+        // The vault's refusal, a contract error, is `InsufficientBalance`; any other failure fails this call.
+        match vault.try_withdraw(&amount, &to, &this, &this) {
+            Ok(Ok(_)) => {}
+            Err(Ok(err)) if err.is_type(soroban_sdk::xdr::ScErrorType::Contract) => {
+                return Err(StrategyError::InsufficientBalance)
+            }
+            _ => panic!(),
+        }
         if TokenClient::new(&e, &b.asset).balance(&to) - before != amount {
             return Err(StrategyError::ExternalError);
         }

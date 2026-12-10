@@ -136,6 +136,10 @@ fn bind(f: &Fixture, a: &Address, parent: &Address) {
 /// `defindex_vault_ae3409a4`, both checked against `fixtures/wasm/SHA256SUMS`, and the DeFindex vault created by the
 /// factory's `create_defindex_vault` with `a` as its only strategy and the four roles. Not bound yet.
 fn created(f: &Fixture, a: &Address) -> Address {
+    created_with_fee(f, a, 1000)
+}
+/// `created`, with the DeFindex vault fee `vault_fee` (basis points) instead of 1,000.
+fn created_with_fee(f: &Fixture, a: &Address, vault_fee: u32) -> Address {
     let e = &f.e;
     let sums = include_str!("../../../fixtures/wasm/SHA256SUMS");
     for (name, wasm) in [
@@ -190,7 +194,7 @@ fn created(f: &Fixture, a: &Address) -> Address {
     e.mock_auths(&[]);
     factory::Client::new(e, &factory).create_defindex_vault(
         &roles,
-        &1000u32,
+        &vault_fee,
         &assets,
         &f.router,
         &name_symbol,
@@ -199,10 +203,31 @@ fn created(f: &Fixture, a: &Address) -> Address {
 }
 /// Test code. An adapter, its DeFindex vault (`created`) and the binding by the vault admin: (adapter, DeFindex vault).
 fn stack(f: &Fixture) -> (Address, Address) {
+    stack_with_fee(f, 1000)
+}
+/// `stack`, with the DeFindex vault fee `vault_fee` (`created_with_fee`).
+fn stack_with_fee(f: &Fixture, vault_fee: u32) -> (Address, Address) {
     let a = unbound(f);
-    let dfx = created(f, &a);
+    let dfx = created_with_fee(f, &a, vault_fee);
     bind(f, &a, &dfx);
     (a, dfx)
+}
+/// Asserts that the Etesia vault refuses with `error` the withdraw of `amount` that the adapter `a` makes for its parent
+/// `dfx` (asked as the adapter, owner and operator; a refusal moves nothing), and that the adapter, called by its parent
+/// for that amount, answers `InsufficientBalance`.
+fn refused_by_the_vault(f: &Fixture, a: &Address, dfx: &Address, amount: i128, error: Error) {
+    let e = &f.e;
+    e.mock_auths(&[]);
+    assert_eq!(
+        e.as_contract(a, || f.client().try_withdraw(&amount, dfx, a, a)),
+        Err(Ok(error.into()))
+    );
+    assert_eq!(
+        e.as_contract(dfx, || {
+            AdapterClient::new(e, a).try_withdraw(&amount, dfx, dfx)
+        }),
+        Err(Ok(StrategyError::InsufficientBalance))
+    );
 }
 /// The user's DeFindex deposit of `amount`, with its exact authorization.
 fn deposit(
@@ -748,6 +773,12 @@ fn the_adapter_works_across_a_vault_upgrade() {
     f.client().upgrade(&hash);
     // Until the migration the vault's gated entry points revert: the DeFindex deposit, at the adapter's `balance`.
     assert_eq!(deposit(&f, &dfx, amount, false), Err(Error::Schema.into()));
+    // The adapter's `withdraw`, called by its parent: the vault's `withdraw` refuses with `Schema`, which the adapter
+    // answers with `InsufficientBalance`. Nothing moves.
+    let cash = || (usdc(&f, &a), usdc(&f, &dfx), usdc(&f, &f.vault));
+    let untouched = cash();
+    refused_by_the_vault(&f, &a, &dfx, amount / 2, Error::Schema);
+    assert_eq!(cash(), untouched);
     // The vault's `authority()` and `locked()` are outside the gate (piece 08), so the adapter's `upgrade` passes in the
     // window for the vault admin and is refused, for the admin's missing authorization, to every other caller.
     let native = a.executable();
@@ -766,6 +797,9 @@ fn the_adapter_works_across_a_vault_upgrade() {
         events(&f, &a, &[("upgrade", code.clone().into_val(e))])
     );
     assert_eq!(a.executable(), Some(Executable::Wasm(code)));
+    // The optimized build answers the vault's `Schema` refusal of its `withdraw` the same way.
+    refused_by_the_vault(&f, &a, &dfx, amount / 2, Error::Schema);
+    assert_eq!(cash(), untouched);
     // `bind`, which reads only `authority()`, binds the second adapter in the window too (`bind` asserts the admin's
     // exact authorization); its `balance` reaches the gated vault and reverts until the migration.
     let other = Address::generate(e);
@@ -888,9 +922,9 @@ fn withdraw_refuses_to_pay_the_etesia_vault_or_the_adapter() {
     assert_eq!(usdc(&f, &dfx) - before.1, amount);
 }
 /// Test code: a stand-in for the Etesia vault that pays a `withdraw`'s receiver the amount asked plus the stored
-/// `extra` (negative pays short), from USDC it holds; it values one share at one USDC unit and lets the adapter withdraw
-/// all it holds. The real vault never pays anything but the amount asked, so the adapter's check of the receiver's
-/// balance (`ExternalError`, 422) can only be reached through a vault that misbehaves.
+/// `extra` (negative pays short), from USDC it holds, or traps in `withdraw` while the stored `trap` is set; it values
+/// one share at one USDC unit. The real vault never pays anything but the amount asked, so the adapter's check of the
+/// receiver's balance (`ExternalError`, 422) can only be reached through a vault that misbehaves.
 #[contract]
 pub struct MisPayingVault;
 #[contractimpl]
@@ -917,9 +951,6 @@ impl MisPayingVault {
     pub fn convert_to_assets(_e: Env, shares: i128) -> i128 {
         shares
     }
-    pub fn max_withdraw(e: Env, owner: Address) -> i128 {
-        Self::balance(e, owner)
-    }
     pub fn withdraw(
         e: Env,
         assets: i128,
@@ -928,6 +959,9 @@ impl MisPayingVault {
         _operator: Address,
     ) -> i128 {
         let store = e.storage().instance();
+        if store.get(&symbol_short!("trap")).unwrap_or(false) {
+            panic!("trap");
+        }
         let extra: i128 = store.get(&symbol_short!("extra")).unwrap();
         let held = Self::balance(e.clone(), owner);
         store.set(&symbol_short!("held"), &(held - assets));
@@ -974,6 +1008,86 @@ fn withdraw_returns_external_error_unless_the_receiver_gets_exactly_the_amount()
     assert_eq!(e.auths(), authorized(&f, &f.user, &a, "withdraw", args));
     assert_eq!(state(), (before.0 + amount, before.1 - amount, before.2));
     assert_eq!(AdapterClient::new(e, &a).balance(&f.user), held - amount);
+}
+#[test]
+fn a_trap_in_the_vault_s_withdraw_fails_the_adapter_s_call_and_is_not_insufficient_balance() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let held = 10 * SEED_ASSETS;
+    let vault = e.register(MisPayingVault, (&f.usdc, &f.admin, held));
+    e.mock_all_auths();
+    soroban_sdk::token::StellarAssetClient::new(e, &f.usdc).mint(&vault, &held);
+    e.mock_auths(&[]);
+    let args: Vec<Val> = vec![e, vault.clone().into_val(e)];
+    let a = e.register(Adapter, (&f.usdc, args));
+    bind(&f, &a, &f.user);
+    e.as_contract(&vault, || {
+        e.storage().instance().set(&symbol_short!("trap"), &true)
+    });
+    let state = || (usdc(&f, &f.user), usdc(&f, &vault), usdc(&f, &a));
+    let before = state();
+    // The stand-in's `withdraw` traps: a failure that is not a contract error. The adapter's call fails with a host
+    // error (the host narrows it to `Context`/`InvalidAction` at the call boundary), not with any contract error.
+    let args: Vec<Val> = (SEED_ASSETS, &f.user, &f.user).into_val(e);
+    let r = run(&f, &f.user, &a, "withdraw", args, &[]);
+    assert_eq!(
+        r,
+        Err(soroban_sdk::Error::from_type_and_code(
+            soroban_sdk::xdr::ScErrorType::Context,
+            soroban_sdk::xdr::ScErrorCode::InvalidAction
+        ))
+    );
+    assert_ne!(r, Err(StrategyError::InsufficientBalance.into()));
+    assert_eq!(state(), before);
+    assert_eq!(AdapterClient::new(e, &a).balance(&f.user), held);
+}
+#[test]
+fn every_refusal_of_the_vault_s_withdraw_is_insufficient_balance_and_moves_nothing() {
+    let f = Fixture::new(false, false);
+    let e = &f.e;
+    let (a, dfx) = stack(&f);
+    assert_eq!(deposit(&f, &dfx, 9 * SEED_ASSETS, false), Ok(()));
+    assert_eq!(
+        rebalance(
+            &f,
+            &dfx,
+            defindex::Instruction::Invest(a.clone(), 9 * SEED_ASSETS)
+        ),
+        Ok(())
+    );
+    let strategy = AdapterClient::new(e, &a);
+    let held = strategy.balance(&dfx);
+    assert_eq!(held, 9 * SEED_ASSETS);
+    let state = || {
+        (
+            usdc(&f, &a),
+            usdc(&f, &dfx),
+            usdc(&f, &f.vault),
+            f.client().balance(&a),
+        )
+    };
+    let before = state();
+    // Above the adapter's claim, with spot to pay it (10,000 USDC): the vault's `InsufficientBalance`.
+    assert_eq!(f.client().liquid_assets(), 10 * SEED_ASSETS);
+    refused_by_the_vault(&f, &a, &dfx, held + 1, Error::InsufficientBalance);
+    assert_eq!(state(), before);
+    // A stale mark of an asset the vault holds: the vault's `Pricing`.
+    f.donate(&f.xlm, SEED_ASSETS / 5);
+    f.mark(&f.xlm, PRICE_SCALE, false);
+    refused_by_the_vault(&f, &a, &dfx, 1, Error::Pricing);
+    assert_eq!(state(), before);
+    f.mark(&f.xlm, PRICE_SCALE, true);
+    // Above what spot can pay, with no pool to release from: 2,000 USDC of spot replaced by the Reserve asset at par
+    // leaves 8,000 of spot under a claim of 9,000. The vault's `Liquidity`.
+    let cash = 2 * SEED_ASSETS;
+    e.mock_all_auths();
+    TokenClient::new(e, &f.usdc).burn(&f.vault, &cash);
+    f.donate(&f.reserve, cash);
+    let spot = f.client().liquid_assets();
+    assert!(spot < strategy.balance(&dfx));
+    let before = state();
+    refused_by_the_vault(&f, &a, &dfx, spot + 1, Error::Liquidity);
+    assert_eq!(state(), before);
 }
 #[test]
 fn harvest_states_the_price_per_share_at_par_and_after_a_known_gain() {

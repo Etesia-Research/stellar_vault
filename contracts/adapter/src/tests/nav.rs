@@ -155,6 +155,21 @@ fn a_stale_mark_and_a_foreign_position_revert_the_five_defindex_calls_and_move_n
     }
 }
 
+/// The adapter's `withdraw` called by its parent directly, past DeFindex's `balance` read: the vault's `withdraw` refuses
+/// (`Pricing` for a stale mark, `Insolvent` for insolvency) and the adapter answers `InsufficientBalance`, moving nothing.
+#[test]
+fn a_stale_mark_and_insolvency_make_the_adapter_withdraw_insufficient_balance_and_move_nothing() {
+    for (condition, error) in [
+        (Condition::Stale, Error::Pricing),
+        (Condition::Insolvent, Error::Insolvent),
+    ] {
+        let (f, a, dfx) = book(condition);
+        let before = balances(&f, &a, &dfx);
+        refused_by_the_vault(&f, &a, &dfx, U, error);
+        assert_eq!(balances(&f, &a, &dfx), before, "{condition:?}");
+    }
+}
+
 #[test]
 fn insolvency_reverts_the_adapter_balance_and_the_five_defindex_calls_and_moves_nothing() {
     let (f, a, dfx) = book(Condition::Insolvent);
