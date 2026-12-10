@@ -1,0 +1,459 @@
+Security Finding in contracts/adapter/src/lib.rs
+Finding ID: fc8fb751-4074-4de1-b2ac-6206bf541171
+Severity: CRITICAL
+Matched Rule: 
+Title: Unprotected reinitialization lets attacker seize parent
+Description: `__constructor` has no authorization and no one-time initialization guard. Any account can call it at any time to overwrite the stored `Binding` (asset/vault/parent). If the adapter already holds vault shares (owned by `current_contract_address()`), an attacker can set `parent` to themselves and `vault` to the real vault, then call `withdraw` as the new `parent` to drain assets to an arbitrary `to` address.
+
+Attack path:
+1) Wait until the adapter has assets deposited into the configured vault.
+2) Call `__constructor(e, asset, [vault, attacker_address])` (passes the `query_asset()==asset` check).
+3) Call `withdraw(e, amount, from=attacker_address, to=attacker_address)`; `enter()` now authorizes attacker as `parent` and withdrawal uses `owner=this` so it withdraws the adapter’s position to the attacker.
+Recommendation: Enforce one-time initialization and authorization on initialization:
+- In `__constructor`, fail if `Key::Binding` already exists.
+- Require an admin/owner `require_auth()` (or deployer-only pattern) for initialization.
+- Consider storing an `initialized: bool` flag and/or separate immutable admin set at deploy time.
+Impacted Code (L91-L108):
+```
+fn __constructor(e: Env, asset: Address, init_args: Vec<Val>) {
+    assert!(init_args.len() == 2, "expected vault and parent");
+    let vault = Address::try_from_val(&e, &init_args.get(0).unwrap()).unwrap();
+    let parent = Address::try_from_val(&e, &init_args.get(1).unwrap()).unwrap();
+    assert!(
+        VaultClient::new(&e, &vault).query_asset() == asset,
+        "underlying mismatch"
+    );
+    e.storage().instance().set(
+        &Key::Binding,
+        &Binding {
+            asset,
+            vault,
+            parent,
+        },
+    );
+    e.storage().instance().extend_ttl(172_800, 518_400);
+}
+```
+
+Security Finding in contracts/vault/src/lib.rs
+Finding ID: 396d402a-1a8e-4fe8-864a-a03bb277035a
+Severity: CRITICAL
+Matched Rule: 
+Title: Constructor can be called to reinitialize vault
+Description: `__constructor` writes `Config`, `Schema`, and an entirely new `State` without checking whether the contract has already been initialized. Because `config.admin.require_auth()` authenticates the *admin passed in as a parameter*, any caller can invoke `__constructor` again, set themselves as `config.admin`, and successfully authenticate as that new admin.
+
+Exploitation path: an attacker calls `__constructor` on an already-deployed vault with a valid-looking `Config` where `admin/executor/guardian` are attacker-controlled addresses (and `usdc` is the real USDC), and `seed_from` is the attacker (they pay the fixed seed transfer). This overwrites governance/role configuration and resets critical accounting state. The attacker can then use newly-acquired admin privileges to call privileged admin entrypoints (e.g., `upgrade`, `configure`, `migrate`) to fully take over the vault and (via `upgrade`) deploy malicious code to drain all assets.
+Recommendation: Add a one-time initialization guard at the start of `__constructor`, e.g. fail if `Key::Config`/`Key::Schema`/`Key::State` already exists in instance storage. A common pattern is `if e.storage().instance().has(&Key::Config) { panic_with_error!(..., Error::Invalid) }`. Ensure no other entrypoint can reset these keys post-deploy.
+Impacted Code (L200-L247):
+```
+#[contractimpl]
+impl Vault {
+    pub fn __constructor(e: Env, config: Config, seed_from: Address) {
+        config.admin.require_auth();
+        if seed_from != config.admin {
+            seed_from.require_auth();
+        }
+        validate(&e, &config);
+        e.storage().instance().set(&Key::Config, &config);
+        e.storage().instance().set(&Key::Schema, &SCHEMA);
+        storage::enter(&e);
+        ...
+        storage::save(
+            &e,
+            &State {
+                supply: seed,
+                ...
+            },
+        );
+        ...
+    }
+}
+```
+Context Used:
+- contracts/vault/src/fees.rs #L1-L320
+- contracts/vault/src/upgrade.rs #L1-L260
+- Searched repo for 'overflow-checks'
+- contracts/vault/Cargo.toml #L1-L120
+- Searched repo for '__constructor'
+- contracts/vault/src/token.rs #L1-L260
+- contracts/vault/src/math.rs #L1-L220
+- contracts/vault/src/access_tests.rs #L1-L220
+- contracts/vault/src/storage.rs #L1-L400
+- Cargo.toml #L1-L120
+- docs/operations.md #L110-L170
+
+Security Finding in contracts/vault/src/storage.rs
+Finding ID: 3c80b76f-67cd-42ac-9203-4f7cb36f7892
+Severity: MEDIUM
+Matched Rule: 
+Title: Token balances and allowances can expire quickly
+Description: `Balance` and `Allowance` entries are stored in persistent storage with a TTL that is only extended to ~518,400 ledgers (~30 days at 5s/ledger) on writes. Reads do not bump TTL. If a user holds vault shares (persistent `Balance`) and neither they nor anyone else touches their balance for longer than the TTL, the entry expires and `balance()` will return `0` (until the entry is explicitly restored via Soroban state-restore mechanisms). This can effectively strand users from transferring/withdrawing shares unless they know to restore their state. The same applies to allowances expiring unexpectedly.
+
+This is particularly risky because `balance()` is used for share accounting and `max_withdraw_of()` and token operations rely on it; an expired entry appears as a zero balance and the contract does not offer a dedicated TTL-bump/restore helper. While this is not direct theft (transfers still require auth), it creates a realistic loss-of-funds/availability risk for inactive users and can break expected ERC20-like semantics.
+Recommendation: Use much longer TTL parameters for persistent balances/allowances and instance state (commonly many months), and/or provide explicit public methods to bump TTL on balances/allowances (e.g., `bump_balance_ttl(address)` / `bump_allowance_ttl(from, spender)`), and ensure critical read paths bump TTL when appropriate. Document any required state-restore workflow for users.
+Impacted Code (L6-L123):
+```
+pub const TTL_THRESHOLD: u32 = 172_800;
+pub const TTL_EXTEND: u32 = 518_400;
+
+pub fn write_balance(e: &Env, who: &Address, amount: i128) {
+    let key = Key::Balance(who.clone());
+    e.storage().persistent().set(&key, &amount);
+    e.storage().persistent().extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND);
+}
+
+pub fn allowance(e: &Env, from: &Address, spender: &Address) -> i128 {
+    let value: Option<Allowance> = e
+        .storage()
+        .persistent()
+        .get(&Key::Allowance(from.clone(), spender.clone()));
+    value
+        .filter(|a| a.expiration >= e.ledger().sequence())
+        .map(|a| a.amount)
+        .unwrap_or(0)
+}
+
+pub fn guard(e: &Env) {
+    ...
+    e.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND);
+}
+```
+Context Used:
+- Searched repo for 'spend(e'
+- contracts/vault/src/lib.rs #L1-L260
+- Searched repo for 'Allowance('
+- Searched repo for 'write_balance('
+- contracts/vault/src/token.rs #L1-L160
+- contracts/vault/src/lib.rs #L260-L340
+- contracts/vault/src/lib.rs #L340-L380
+- Searched repo for 'storage::spend'
+
+Security Finding in contracts/vault/src/blend.rs
+Finding ID: b7445eb6-3a55-4274-bd85-93883d3b00d9
+Severity: MEDIUM
+Matched Rule: 
+Title: Health check trusts pool-selected oracle address
+Description: `health()` derives the oracle contract address from `pool.get_config().oracle` at runtime and then uses that oracle’s `lastprice()` values to enforce the vault’s minimum health check.
+
+If the configured Blend pool can change its `oracle` (via its own governance/upgrade/admin), the vault’s risk constraint becomes dependent on an external, mutable configuration that the vault does not pin or validate. A pool admin (or a compromised pool) could switch the oracle to one that reports inflated collateral prices or understated debt prices, allowing the vault executor to pass `blend::check_health()` while actually operating at an unsafe leverage, potentially leading to vault liquidation/losses for depositors.
+
+This is not prevented elsewhere in the repo: the pool oracle address is not stored in the vault config and is not compared against an expected/pinned value; this is the only usage of `get_config().oracle`.
+Recommendation: Pin the expected health oracle in the vault’s own configuration and enforce it (e.g., require `pool.get_config().oracle == config.pinned_pool_oracle`) before using it for health checks, or compute health using a vault-governed oracle. Consider additionally validating the oracle contract identity via known contract ID/code hash if applicable.
+Impacted Code (L125-L170):
+```
+let pool = PoolClient::new(e, &address);
+let positions = pool.get_positions(&e.current_contract_address());
+...
+let oracle = HealthOracleClient::new(e, &pool.get_config().oracle);
+...
+let p = oracle
+    .lastprice(&OracleAsset::Stellar(a))
+    .unwrap_or_else(|| panic_with_error!(e, Error::Pricing));
+```
+Context Used:
+- contracts/vault/src/execution.rs #L450-L740
+- Searched repo for 'fn configure'
+- contracts/vault/src/upgrade.rs #L1-L200
+- Searched repo for 'pub struct Config'
+- contracts/vault/src/math.rs #L1-L220
+- Searched repo for 'blend::check_health'
+- Listed files in 'contracts/vault/src'
+- Searched repo for 'check_health(e'
+- contracts/vault/src/storage.rs #L1-L220
+- contracts/vault/src/types.rs #L1-L220
+- contracts/vault/src/pricing.rs #L1-L220
+- Searched repo for 'pool_assets'
+- Searched repo for 'blend::health'
+- Searched repo for 'check_health('
+- Searched repo for 'get_config().oracle'
+- Searched repo for 'max_price_age'
+- contracts/vault/src/lib.rs #L1-L180
+
+Security Finding in contracts/vault/src/pricing.rs
+Finding ID: 2a3b1dcd-4a39-4b3b-8443-ce87d43b5b0b
+Severity: MEDIUM
+Matched Rule: 
+Title: Reward index update can overflow and DoS
+Description: `pending_reward` computes `i128::from(time - emission.last_time) * i128::from(emission.eps)` using unchecked `i128` multiplication before passing the result into `mul_div`. Since `ReserveEmissionData.eps` is a `u64` returned from an external pool contract, a malicious/compromised/misconfigured pool can return values that overflow/wrap this product. Depending on the wrap result, this can (a) make the argument negative and deterministically trap with `Error::Invalid`, or (b) yield a nonsense positive value that later triggers `Error::Overflow` inside `mul_div`, causing `holdings(..., true)` / `equity(...)` to revert and potentially freezing vault entrypoints that rely on them.
+Recommendation: Avoid pre-multiplying in `i128`. Use checked arithmetic (`checked_mul`) with explicit bounds on `eps`/duration, or compute the emission increment using wider math (e.g., convert both factors into `U256` and multiply there) so the calculation cannot wrap. Consider also sanity-bounding external `emission.eps` values before using them.
+Impacted Code (L65-L89):
+```
+if time > emission.last_time && total > 0 {
+    emission.index = add(
+        e,
+        emission.index,
+        mul_div(
+            e,
+            i128::from(time - emission.last_time) * i128::from(emission.eps),
+            r.scalar,
+            total,
+            false,
+        ),
+    );
+}
+```
+Context Used:
+- contracts/vault/src/lib.rs #L1-L120
+- Searched repo for 'max_price_age'
+- Searched repo for 'pending_reward('
+- Searched repo for 'struct Asset'
+- contracts/vault/src/math.rs #L1-L220
+- contracts/vault/src/types.rs #L1-L220
+- Searched repo for 'pub struct Mark'
+- contracts/vault/src/blend.rs #L1-L240
+- contracts/vault/src/pricing.rs #L1-L260
+- Searched repo for 'PRICE_SCALE'
+
+Security Finding in contracts/vault/src/fees.rs
+Finding ID: 29f92b7b-764b-425e-a352-83004ef9aa1f
+Severity: MEDIUM
+Matched Rule: 
+Title: User flows can be frozen after 1 year
+Description: `management()` hard-reverts with `Error::CatchUp` when more than one year has elapsed since `s.last_fee` unless `checkpoint == true`. Most user-facing flows call `fees::settle(..., checkpoint=false)` (directly or via `preview()`), so if the vault goes >1 year without a successful fee settlement, deposits/withdrawals (and any methods relying on `preview`) will revert until the privileged `checkpoint_fees()` path is executed. If the configured `executor` cannot/does not act (lost key, governance failure, prolonged downtime), user funds can become effectively stuck behind a privileged liveness dependency.
+Recommendation: Remove the privileged liveness dependency by allowing permissionless catch-up (bounded work per call), e.g., process up to N year-sized segments per invocation, or allow normal user flows to call a safe checkpoint mode (possibly without requiring pricing) so the system can always recover without `executor` intervention.
+Impacted Code (L18-L97):
+```
+/// At most one year per checkpoint. Priced calls require a fully caught-up state.
+pub fn management(e: &Env, s: &mut State, f: &Fees, checkpoint: bool) -> i128 {
+    let elapsed = e.ledger().timestamp().checked_sub(s.last_fee)
+        .unwrap_or_else(|| panic_with_error!(e, Error::Invalid));
+    if elapsed > YEAR && !checkpoint {
+        panic_with_error!(e, Error::CatchUp);
+    }
+    let dt = elapsed.min(YEAR);
+    ...
+}
+
+pub fn preview(e: &Env, equity: i128) -> State {
+    ...
+    management(e, &mut s, &f, false);
+    ...
+}
+
+pub fn settle(e: &Env, equity: Option<i128>, checkpoint: bool) -> State {
+    ...
+    let m = management(e, &mut s, &f, checkpoint);
+    ...
+}
+```
+Context Used:
+- contracts/vault/src/math.rs #L1-L260
+- Searched repo for 'settle(e'
+- contracts/vault/src/token.rs #L1-L260
+- Searched repo for 'fees::settle'
+- contracts/vault/src/governance.rs #L1-L140
+- contracts/vault/src/lib.rs #L1-L260
+- contracts/vault/src/types.rs #L1-L250
+- Searched repo for 'fraction('
+- contracts/vault/src/lib.rs #L480-L610
+
+Security Finding in contracts/vault/src/execution.rs
+Finding ID: f34d4fec-e4a5-4dd6-b87b-f0ae6e968276
+Severity: MEDIUM
+Matched Rule: 
+Title: Unsigned underflow makes yield cap enormous
+Description: `yield_limit()` computes `9_500 - trend_bps` where `trend_bps` is inferred as `u32`. In Rust release builds, unsigned subtraction wraps on underflow instead of reverting. If a published `Target` has sufficiently large Risk/XLM weights such that `trend_bps > 9_500` while `t.yield_bps > 0`, the subtraction wraps to a huge `u32`, which is then converted to `i128` and used in the limit calculation. This can effectively disable (or wildly inflate) the intended USDC supply/yield cap and distort both `distance()` and `check_positions()` enforcement that relies on `yield_limit()`.
+
+Exploit path: the executor (or anyone who compromises the executor key) can publish a valid-looking `Target` whose weights sum to 10,000 but make `trend_bps > 9,500` (e.g., very high Risk weights) while setting `yield_bps > 0`. Subsequent `execute()` calls will use the wrapped yield limit, allowing unintended large USDC supply positions and weakening the vault’s risk controls.
+
+This is reachable because `validate_target()` does not bound `trend_bps` relative to 9,500 when `yield_bps > 0`.
+Recommendation: Prevent underflow by doing this calculation in a signed type with an explicit floor at 0 (or reject such targets): e.g., compute `trend_bps` as `i128`, then `let headroom = (9500i128 - trend_bps).max(0);` before using it. Alternatively, add a `validate_target()` invariant like `if t.yield_bps > 0 && trend_bps > 9500 { panic_with_error!(e, Error::Target) }` using `checked_sub`/`checked_add` throughout.
+Impacted Code (L135-L153):
+```
+fn yield_limit(e: &Env, t: &Target, equity: i128) -> i128 {
+    let c = storage::config(e);
+    let mut trend_bps = 0;
+    for (i, a) in c.assets.iter().enumerate() {
+        let w = t.weights.get(i as u32).unwrap();
+        match a.kind {
+            AssetKind::Risk => trend_bps += w,
+            AssetKind::Xlm => trend_bps += w - 250,
+            _ => (),
+        }
+    }
+    mul_div(
+        e,
+        equity,
+        i128::from(9_500 - trend_bps) * i128::from(t.yield_bps),
+        BPS * BPS,
+        false,
+    )
+}
+```
+Context Used:
+- contracts/vault/src/math.rs #L1-L200
+- Searched repo for 'route_contracts'
+- contracts/vault/src/lib.rs #L1-L120
+- Searched repo for 'executor'
+- contracts/vault/src/types.rs #L1-L220
+- contracts/vault/src/pricing.rs #L1-L260
+- Searched repo for 'router'
+- Searched repo for 'struct Config'
+
+Security Finding in contracts/adapter/src/lib.rs
+Finding ID: 35bf21cd-494a-47d1-882a-b44082e608d7
+Severity: LOW
+Matched Rule: 
+Title: Balance gate is bypassable without auth
+Description: `balance(e, from)` only checks that the provided `from` equals the stored `parent`, but does not call `from.require_auth()`. Any caller can pass `from = b.parent` and successfully query the adapter’s balance, bypassing intended caller restrictions (authorization-by-parameter / confused-deputy pattern).
+Recommendation: Require authentication for the claimed caller (`from.require_auth()`) or remove the `from` parameter and instead authenticate/derive the caller via Soroban auth patterns appropriate for your integration.
+Impacted Code (L112-L118):
+```
+fn balance(e: Env, from: Address) -> Result<i128, StrategyError> {
+    let b = binding(&e);
+    if from != b.parent {
+        return Err(StrategyError::NotAuthorized);
+    }
+    Ok(balance(&e, &b))
+}
+```
+
+Security Finding in contracts/vault/src/math.rs
+Finding ID: 62dddf3a-7ed0-46ae-8286-21377ddbf7e2
+Severity: LOW
+Matched Rule: 
+Title: Unchecked casts can wrap and corrupt math
+Description: `fraction` converts signed `i128` inputs to `u128` using `as` without validating sign or `d != 0`, and converts the final `u128` back to `i128` using `as`.
+
+If any caller ever passes a negative `a/b/d/scale` (or `d == 0`), the `as u128` cast will reinterpret the value as a huge unsigned integer, leading to nonsensical results or a division-by-zero trap. Additionally, if the computed scaled remainder exceeds `i128::MAX` (but still fits in `u128`), `unwrap() as i128` will silently wrap to a negative value, potentially breaking downstream accounting/fee logic.
+
+In the current repo, `fraction` is used from `fees::management` with apparently-safe parameters, so exploitability depends on whether future code paths or state corruption allow untrusted/negative values to reach `fraction`; still, the function is `pub` and unsafe by default.
+Recommendation: Mirror `mul_div`’s input validation in `fraction` (require `a,b,scale >= 0` and `d > 0`). Avoid `as` casts for signed/unsigned conversion: use `u128::try_from(...)` for inputs and `i128::try_from(...)` for the output, panicking with `panic_with_error!(e, Error::Invalid/Overflow)` instead of `unwrap()`/wrapping casts.
+Impacted Code (L45-L55):
+```
+pub fn fraction(e: &Env, a: i128, b: i128, d: i128, scale: i128) -> i128 {
+    let rem = U256::from_u128(e, a as u128)
+        .mul(&U256::from_u128(e, b as u128))
+        .rem_euclid(&U256::from_u128(e, d as u128));
+    rem.mul(&U256::from_u128(e, scale as u128))
+        .div(&U256::from_u128(e, d as u128))
+        .to_u128()
+        .unwrap() as i128
+}
+```
+Context Used:
+- Listed files in 'contracts/vault/src'
+- contracts/vault/src/types.rs #L1-L120
+- Searched repo for 'nonnegative('
+- Searched repo for 'MAX_AMOUNT'
+- contracts/vault/src/fees.rs #L1-L120
+- Searched repo for 'mul_div('
+- Searched repo for 'fraction('
+
+Security Finding in contracts/pricing/src/lib.rs
+Finding ID: 0cb3beba-964e-4803-88c5-cf5de39d1be5
+Severity: LOW
+Matched Rule: 
+Title: State expiry can permanently brick the contract
+Description: The contract relies on instance storage entries (`Schema`, `Authority`, `Config`) being present, but reads them with `unwrap()` (panic/trap) and only renews instance TTL in `config()`. If the instance storage TTL expires due to inactivity, these keys are evicted and subsequent calls will trap (e.g., `schema()`/`authority()`), making the contract permanently unusable (and impossible to upgrade/lock/migrate because those paths also read `authority()`/`schema()` first).
+
+Attack/Failure path: after ~`TTL` ledgers/seconds of no successful calls that execute `extend_ttl`, instance storage expires; any user then calling `mark`, `diagnose`, `upgrade`, etc. will hit an `unwrap()` on missing state and the invocation traps, effectively bricking this contract instance.
+Recommendation: Avoid `unwrap()` on required instance state and return a contract `Error` instead. Consider renewing TTL on all entrypoints that depend on instance state (including `upgrade/lock/migrate/authority/schema_version/locked`), and/or provide an explicit public `bump_instance_ttl()` keep-alive method so state can be renewed reliably before expiry.
+Impacted Code (L13-L93):
+```
+fn config(e: &Env) -> Result<Config, Error> {
+    if schema(e) != SCHEMA {
+        return Err(Error::Schema);
+    }
+    let c = e
+        .storage()
+        .instance()
+        .get(&Key::Config)
+        .ok_or(Error::Config)?;
+    e.storage().instance().extend_ttl(TTL / 2, TTL);
+    Ok(c)
+}
+
+fn schema(e: &Env) -> u32 {
+    e.storage().instance().get(&Key::Schema).unwrap()
+}
+
+fn authority(e: &Env) -> Address {
+    e.storage().instance().get(&Key::Authority).unwrap()
+}
+```
+Context Used:
+- developers.stellar.org/docs/build/guides/conventions/upgrading-contracts
+- contracts/pricing/src/sources.rs #L1-L400
+- developers.stellar.org/docs/learn/migrate/evm/smart-contract-deployment
+- Searched repo for 'PricingClient'
+- contracts/pricing/src/types.rs #L1-L400
+- developers.stellar.org/docs/build/apps/guestbook/smart-contract
+- developers.stellar.org/docs/build/guides/dapps/initialization
+- developers.stellar.org/docs/build/smart-contracts/example-contracts/liquidity-pool
+- skills.stellar.org/skills/soroban/SKILL.md
+- github.com/orgs/stellar/discussions/1670
+- solang.readthedocs.io/_/downloads/en/latest/pdf/
+- contracts/pricing/src/math.rs #L1-L400
+- github.com/stellar/stellar-protocol/blob/master/core/cap-0058.md
+- github.com/emretasss/stellar-paygate-mcp/blob/8da4c581d1f18edbc2ca791511263608c0302f34/.agents/skills/soroban/SKILL.md
+
+Security Finding in contracts/vault/src/pricing.rs
+Finding ID: 1bd1b154-a60d-4c56-9a53-b8c1a31a8d1a
+Severity: LOW
+Matched Rule: 
+Title: Emission id computation can wrap to wrong IDs
+Description: `holdings` derives Blend emission IDs as `i * 2 + 1` and `i * 2` where `i` is `ReserveConfig.index` returned from the external pool. This arithmetic is unchecked `u32`; if a pool returns a large `index`, `i * 2 (+1)` can wrap, causing the vault to query the wrong emission slots in `pending_reward`. That can incorrectly conclude there are no pending rewards (bypassing the `require_rewards_realized` safety check), leading to inconsistent accounting around reward realization assumptions (and, depending on how the rest of the vault uses this guard, potentially unfair share pricing).
+Recommendation: Use checked arithmetic (`checked_mul`/`checked_add`) on `i` when deriving emission IDs and fail fast on overflow. Optionally validate `ReserveConfig.index` is within an expected small range (consistent with the vault’s configured pool asset list).
+Impacted Code (L134-L151):
+```
+let i = r.config.index;
+...
+if require_rewards_realized
+    && (pending_reward(
+        e,
+        &pool,
+        &r,
+        i * 2 + 1,
+        add(e, b, collateral),
+        r.data.b_supply,
+    ) > 0
+        || pending_reward(e, &pool, &r, i * 2, d, r.data.d_supply) > 0)
+{
+    panic_with_error!(e, Error::Rewards);
+}
+```
+Context Used:
+- contracts/vault/src/lib.rs #L1-L120
+- Searched repo for 'max_price_age'
+- Searched repo for 'pending_reward('
+- Searched repo for 'struct Asset'
+- contracts/vault/src/math.rs #L1-L220
+- contracts/vault/src/types.rs #L1-L220
+- Searched repo for 'pub struct Mark'
+- contracts/vault/src/blend.rs #L1-L240
+- contracts/vault/src/pricing.rs #L1-L260
+- Searched repo for 'PRICE_SCALE'
+
+Security Finding in contracts/vault/src/token.rs
+Finding ID: 9d2ba75c-762a-4239-9545-3a5a089b7f39
+Severity: LOW
+Matched Rule: 
+Title: Burn can underflow total supply state
+Description: `token::burn` reduces `State.supply` using unchecked subtraction (`s.supply -= amount`). While `debit` ensures the caller has enough balance, it does not prove that `s.supply >= amount`. If an inconsistent state is ever introduced (e.g., via an upgrade bug, admin migration, or any other path that increases balances without increasing supply), a user could burn shares and trigger an i128 underflow, wrapping `s.supply` into a huge value. This would corrupt share accounting and can break fee calculations and conversions that depend on supply.
+
+Attack path: after `s.supply` is set below some holder’s balance (state inconsistency), that holder calls `Vault::burn`/`burn_from`, which calls `token::burn`, causing `s.supply -= amount` to underflow and persist an inflated supply.
+
+This is a latent safety issue; exploitability depends on whether any other code path can desynchronize supply and balances (including future upgrades).
+Recommendation: Use checked subtraction with a clear invariant check, e.g., `s.supply = sub(e, s.supply, amount)` or `checked_sub` with `panic_with_error!(e, Error::Invalid)` if it fails. Consider also asserting `s.supply >= amount` before persisting.
+Impacted Code (L50-L59):
+```
+pub fn burn(e: &Env, from: &Address, amount: i128) {
+    debit(e, from, amount);
+    let mut s = storage::state(e);
+    s.supply -= amount;
+    storage::save(e, &s);
+    #[allow(deprecated)]
+    e.events()
+        .publish((symbol_short!("burn"), from.clone()), amount);
+}
+```
+Context Used:
+- contracts/vault/src/lib.rs #L220-L420
+- Searched repo for 'token::debit'
+- contracts/vault/src/lib.rs #L1-L220
+- Listed files in 'contracts/vault/src'
+- Searched repo for 'token::transfer'
+- contracts/vault/src/fees.rs #L1-L160
+- Searched repo for 'token::credit'
+- Searched repo for 'token::burn'
