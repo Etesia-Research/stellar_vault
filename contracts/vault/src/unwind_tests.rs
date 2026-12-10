@@ -3,8 +3,9 @@
 //! opened through the vault's own `execute` and the pool, backstop, factory and Comet of `fixtures/wasm/`
 //! (`Fixture::blend`). Blend facts cite `blend-contracts-v2` at `c19abee5`, the source of the pinned pool `a41fc53d`.
 //!
-//! No time passes in these tests, so the pool accrues no interest (pool/src/pool/reserve.rs:35-79): b_rate and d_rate
-//! stay 10^12 and every pool amount below is exact. Ledgers pass without time where a window or an auction needs it.
+//! No time passes in these tests but one (the accrual of the buy-back tolerance), so the pool accrues no interest
+//! (pool/src/pool/reserve.rs:35-79): b_rate and d_rate stay 10^12 and every pool amount below is exact. Ledgers pass
+//! without time where a window or an auction needs it.
 //! The router double fills a swap 1:1 in token units unless its `output` is set (`fill`). Every call under test carries
 //! the exact authorization of its caller; `mock_all_auths` is used for set-up only: the user's deposit
 //! (`Fixture::deposit`) and the pool admin's `set_status`.
@@ -18,6 +19,7 @@ use crate::{
 use soroban_sdk::{
     symbol_short,
     testutils::{Events, Ledger},
+    token::TokenClient,
     vec,
     xdr::{ContractEventBody, ScVal},
     Address, IntoVal, TryFromVal, Val, Vec,
@@ -742,4 +744,245 @@ fn borrowing_cannot_be_switched_off_on_the_pinned_pool_while_the_short_is_open()
     unwind(&f, &release, u64::MAX).unwrap();
     assert_eq!(configure(&f, &off), Ok(()));
     assert_eq!(c.config(), off);
+}
+
+// The buy-back tolerance (design-stage-2.md 3.4): tolerance(x) = floor(x x max_slippage_bps / 10,000). A buy-back may
+// receive at most the shortfall plus its tolerance (rule 1); what is bought may exceed the fall of the debt by at most
+// that fall's tolerance plus one unit (rule 2).
+
+/// `x`'s tolerance at the stored `max_slippage_bps`.
+fn tolerance(f: &Fixture, x: i128) -> i128 {
+    x * i128::from(f.client().config().max_slippage_bps) / BPS
+}
+/// The vault's XLM debt from the pool's raw state: its d-tokens times the reserve's d_rate, rounded up.
+fn raw_debt(f: &Fixture) -> i128 {
+    let r = pool(f).get_reserve(&f.xlm);
+    let d = pool(f)
+        .get_positions(&f.vault)
+        .liabilities
+        .get(r.config.index)
+        .unwrap_or(0);
+    (d * r.data.d_rate + PRICE_SCALE - 1) / PRICE_SCALE
+}
+/// The vault's XLM balance, from the token.
+fn xlm_held(f: &Fixture) -> i128 {
+    TokenClient::new(&f.e, &f.xlm).balance(&f.vault)
+}
+/// The vault on the pinned pool with equity 10,000 USDC and a short opened by `execute`: 3,000 USDC of collateral and
+/// `debt` XLM borrowed and sold for the Reserve asset at the mark, and 1 USDC into the Reserve asset. No XLM is held:
+/// the shortfall of a buy-back is the whole debt.
+fn sold(debt: i128) -> Fixture {
+    let f = Fixture::blend();
+    f.deposit(SEED_ASSETS * 9);
+    let (usdc, xlm, reserve) = (&f.usdc, &f.xlm, &f.reserve);
+    let open = vec![
+        &f.e,
+        Action::Collateral(usdc.clone(), 1_500 * U),
+        Action::Collateral(usdc.clone(), 1_500 * U),
+        Action::Borrow(xlm.clone(), debt),
+        swap(&f, xlm, reserve, debt, (debt * 99 + 99) / 100),
+        swap(&f, usdc, reserve, U, U * 99 / 100),
+    ];
+    execute(&f, open, 0).unwrap();
+    assert_eq!(raw_debt(&f), debt);
+    assert_eq!(xlm_held(&f), 0);
+    f
+}
+/// [a buy-back of `paid` USDC for at least `minimum` XLM, a Repay of 1,100 XLM (more than the debt), a Release of the
+/// 3,000 USDC of collateral in two legs].
+fn flatten(f: &Fixture, paid: i128, minimum: i128) -> Vec<Action> {
+    vec![
+        &f.e,
+        swap(f, &f.usdc, &f.xlm, paid, minimum),
+        Action::Repay(f.xlm.clone(), 1_100 * U),
+        Action::Release(f.usdc.clone(), 1_500 * U),
+        Action::Release(f.usdc.clone(), 1_500 * U),
+    ]
+}
+fn flat(f: &Fixture) -> bool {
+    let p = pool(f).get_positions(&f.vault);
+    p.liabilities.is_empty()
+        && p.collateral.is_empty()
+        && f.client()
+            .holdings()
+            .iter()
+            .all(|h| h.debt == 0 && h.collateral == 0)
+}
+
+#[test]
+fn an_exempt_unwind_flattens_to_zero_in_one_call_when_the_venue_fills_above_the_shortfall_inside_the_tolerance(
+) {
+    let f = sold(1_000 * U);
+    let c = f.client();
+    let debt = raw_debt(&f);
+    assert_eq!((debt, tolerance(&f, debt)), (1_000 * U, 10 * U));
+    // 1,010 USDC paid for at least 1,000 XLM (the slippage bound of 1% on the marks); the venue pays 1,005 XLM.
+    let fill_xlm = debt + 5 * U;
+    fill(&f, Some(fill_xlm));
+    let before = c.state();
+    unwind(&f, &flatten(&f, 1_010 * U, 1_000 * U), u64::MAX).unwrap();
+    assert!(flat(&f));
+    // What is bought beyond the debt stays as spot XLM: 1,005 - 1,000 = 5 XLM.
+    assert_eq!(xlm_held(&f), fill_xlm - debt);
+    assert_eq!(xlm_held(&f), 5 * U);
+    // Exempt: only the nonce and the last execution move.
+    assert_eq!(
+        c.state(),
+        State {
+            nonce: before.nonce + 1,
+            last_execution: f.e.ledger().sequence(),
+            ..before
+        }
+    );
+}
+
+#[test]
+fn the_same_flatten_plan_still_flattens_to_zero_after_the_debt_accrues_for_fills_across_the_tolerance(
+) {
+    // The fill at the bottom, the middle and the top of [debt, debt + tolerance(debt)], the debt read after it accrued.
+    for step in 0..3 {
+        let f = sold(1_000 * U);
+        let c = f.client();
+        let plan = flatten(&f, 1_010 * U, 1_000 * U);
+        let debt = raw_debt(&f);
+        // Thirty days pass (one ledger): the pool's XLM d_rate grows, so the debt read from its raw state does too. The
+        // marks of `OracleFixture` are dated at the ledger's time unless set, so they stay fresh.
+        f.advance(30 * 86_400, 1);
+        let accrued = raw_debt(&f);
+        assert!(accrued > debt, "{accrued} > {debt}");
+        assert!(pool(&f).get_reserve(&f.xlm).data.d_rate > PRICE_SCALE);
+        let fill_xlm = accrued + tolerance(&f, accrued) * step / 2;
+        fill(&f, Some(fill_xlm));
+        let before = c.state();
+        unwind(&f, &plan, u64::MAX).unwrap();
+        assert!(flat(&f), "step {step}");
+        assert_eq!(xlm_held(&f), fill_xlm - accrued);
+        let s = c.state();
+        assert_eq!((s.turnover, s.loss), (before.turnover, before.loss));
+    }
+}
+
+#[test]
+fn a_buy_back_filled_at_the_shortfall_plus_its_tolerance_passes_and_one_unit_more_is_limit() {
+    // A debt of 1,000 XLM and 99 units: its tolerance is floor(10 XLM + 0.99 unit) = 10 XLM.
+    let f = sold(1_000 * U + 99);
+    let c = f.client();
+    let debt = raw_debt(&f);
+    let tol = tolerance(&f, debt);
+    assert_eq!(tol, 10 * U);
+    assert_ne!(debt * i128::from(c.config().max_slippage_bps) % BPS, 0);
+    let plan = flatten(&f, 1_010 * U, 1_000 * U);
+    let state = c.state();
+    let positions = pool(&f).get_positions(&f.vault);
+    // One unit above: rule 2 alone would take it (bought debt + tol + 1, repaid debt), so rule 1 refuses it.
+    fill(&f, Some(debt + tol + 1));
+    assert_eq!(unwind(&f, &plan, u64::MAX), Err(Error::Limit.into()));
+    assert_eq!(c.state(), state);
+    assert_eq!(pool(&f).get_positions(&f.vault), positions);
+    fill(&f, Some(debt + tol));
+    unwind(&f, &plan, u64::MAX).unwrap();
+    assert!(flat(&f));
+    assert_eq!(xlm_held(&f), tol);
+}
+
+#[test]
+fn a_partial_close_passes_with_the_purchase_at_the_repayment_plus_its_tolerance_plus_one_and_is_limit_one_unit_above(
+) {
+    let f = sold(1_000 * U + 99);
+    let c = f.client();
+    let debt = raw_debt(&f);
+    // A Repay of 500 XLM: its tolerance is 5 XLM, so at most 505 XLM and one unit may be bought.
+    let repay = 500 * U;
+    let bound = repay + tolerance(&f, repay) + 1;
+    assert_eq!(bound, 505 * U + 1);
+    // Rule 1 takes both fills below (`bound` and `bound + 1`): they are at most the shortfall plus its tolerance.
+    assert!(bound < debt + tolerance(&f, debt));
+    let plan = vec![
+        &f.e,
+        swap(&f, &f.usdc, &f.xlm, 510 * U, 505 * U),
+        Action::Repay(f.xlm.clone(), repay),
+    ];
+    let state = c.state();
+    let positions = pool(&f).get_positions(&f.vault);
+    fill(&f, Some(bound + 1));
+    assert_eq!(unwind(&f, &plan, u64::MAX), Err(Error::Limit.into()));
+    assert_eq!(c.state(), state);
+    assert_eq!(pool(&f).get_positions(&f.vault), positions);
+    fill(&f, Some(bound));
+    unwind(&f, &plan, u64::MAX).unwrap();
+    assert_eq!(raw_debt(&f), debt - repay);
+    assert_eq!(xlm_held(&f), bound - repay);
+}
+
+#[test]
+fn with_the_debt_asset_held_at_or_above_the_debt_a_buy_back_of_any_size_is_limit() {
+    let f = Fixture::blend();
+    let c = f.client();
+    f.deposit(SEED_ASSETS * 9);
+    // 1,000 XLM borrowed and held.
+    f.open(3_000 * U, 1_000 * U, 100 * U);
+    assert_eq!((raw_debt(&f), xlm_held(&f)), (1_000 * U, 1_000 * U));
+    for above in [false, true] {
+        if above {
+            f.donate(&f.xlm, 1);
+        }
+        // A buy-back of one unit and one of 1,000 USDC, each with the Repay of the whole debt, which rule 2 would take.
+        for (paid, minimum) in [(1, 1), (1_000 * U, 990 * U)] {
+            let state = c.state();
+            let positions = pool(&f).get_positions(&f.vault);
+            let plan = vec![
+                &f.e,
+                swap(&f, &f.usdc, &f.xlm, paid, minimum),
+                Action::Repay(f.xlm.clone(), 1_000 * U),
+            ];
+            assert_eq!(
+                unwind(&f, &plan, u64::MAX),
+                Err(Error::Limit.into()),
+                "above {above}, paid {paid}"
+            );
+            assert_eq!(c.state(), state);
+            assert_eq!(pool(&f).get_positions(&f.vault), positions);
+        }
+    }
+}
+
+#[test]
+fn with_max_slippage_bps_zero_a_fill_one_unit_above_the_shortfall_is_limit() {
+    let f = sold(1_000 * U);
+    let c = f.client();
+    let mut config = c.config();
+    config.max_slippage_bps = 0;
+    configure(&f, &config).unwrap();
+    let debt = raw_debt(&f);
+    assert_eq!(tolerance(&f, debt), 0);
+    // With no slippage the minimum must be worth what is paid: 1,000 USDC for at least 1,000 XLM.
+    let plan = flatten(&f, debt, debt);
+    let state = c.state();
+    let positions = pool(&f).get_positions(&f.vault);
+    // One unit above the shortfall: rule 2 alone would take it (debt + 1 bought, debt repaid, one unit allowed).
+    fill(&f, Some(debt + 1));
+    assert_eq!(unwind(&f, &plan, u64::MAX), Err(Error::Limit.into()));
+    assert_eq!(c.state(), state);
+    assert_eq!(pool(&f).get_positions(&f.vault), positions);
+    // The exact fill passes: the swap itself is possible at zero slippage.
+    fill(&f, Some(debt));
+    unwind(&f, &plan, u64::MAX).unwrap();
+    assert!(flat(&f));
+    assert_eq!(xlm_held(&f), 0);
+}
+
+#[test]
+fn a_buy_back_with_no_debt_repaid_is_limit_even_of_one_unit() {
+    let f = sold(1_000 * U);
+    let c = f.client();
+    let state = c.state();
+    let positions = pool(&f).get_positions(&f.vault);
+    // One unit bought and a Release, which raises spot USDC: the call reduces, but repays nothing.
+    let release = Action::Release(f.usdc.clone(), 100 * U);
+    let plan = vec![&f.e, swap(&f, &f.usdc, &f.xlm, 1, 1), release.clone()];
+    assert_eq!(unwind(&f, &plan, u64::MAX), Err(Error::Limit.into()));
+    assert_eq!(c.state(), state);
+    assert_eq!(pool(&f).get_positions(&f.vault), positions);
+    // The Release alone passes.
+    unwind(&f, &vec![&f.e, release], u64::MAX).unwrap();
 }

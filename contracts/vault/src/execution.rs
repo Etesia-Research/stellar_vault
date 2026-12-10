@@ -494,7 +494,9 @@ fn run(
                 let value = swap(e, prices, &s);
                 if let Some((spot, shortfall)) = repayment {
                     let received = pricing::spot(e, &s.token_out) - spot;
-                    if received > shortfall {
+                    let tolerance =
+                        mul_div(e, shortfall, i128::from(c.max_slippage_bps), BPS, false);
+                    if received > add(e, shortfall, tolerance) {
                         panic_with_error!(e, Error::Limit);
                     }
                     let bought = purchases.get(s.token_out.clone()).unwrap_or(0);
@@ -771,6 +773,7 @@ impl Vault {
             .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, after);
         let mut reduced = pricing::spot(&e, &storage::config(&e).usdc) > cash;
+        let slippage = i128::from(storage::config(&e).max_slippage_bps);
         for (i, h) in new.iter().enumerate() {
             let previous = old.get(i as u32).unwrap();
             if h.debt > previous.debt
@@ -780,8 +783,11 @@ impl Vault {
                 panic_with_error!(&e, Error::Limit);
             }
             let bought = purchases.get(h.asset.clone()).unwrap_or(0);
+            let repaid = previous.debt - h.debt;
             // Blend's accrued underlying debt can round by one atom on repayment.
-            if bought > 0 && (h.debt == previous.debt || bought > previous.debt - h.debt + 1) {
+            if bought > 0
+                && (repaid == 0 || bought > repaid + mul_div(&e, repaid, slippage, BPS, false) + 1)
+            {
                 panic_with_error!(&e, Error::Limit);
             }
             reduced |= h.debt < previous.debt || h.supply < previous.supply;
