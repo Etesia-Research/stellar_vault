@@ -31,3 +31,15 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release/*.wasm
+      - name: Send release info to StellarExpert
+        # The post that StellarExpert's own build workflow makes, for the validation on its contract pages. Whether
+        # it accepts a release that workflow did not build is unknown, so a refusal does not fail the release.
+        run: |
+          for wasm in "$RUNNER_TEMP"/release/*.wasm; do
+            jq -n --arg repository "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg commitHash "$GITHUB_SHA" \
+              --arg jobId "$GITHUB_JOB" --arg runId "$GITHUB_RUN_ID" \
+              --arg contractHash "$(sha256sum "$wasm" | cut -d' ' -f1)" \
+              --arg packageName "$(basename "$wasm" .wasm)" '$ARGS.named' |
+              curl -sS --max-time 15 -X POST -H 'Content-Type: application/json' -d @- -w ' HTTP %{http_code}\n' \
+                https://api.stellar.expert/explorer/public/contract-validation/match || true
+          done
