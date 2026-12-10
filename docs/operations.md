@@ -1,6 +1,6 @@
 # Direct operations and recovery
 
-**Tranche 3 note — 2026-12-09:** this document describes the Tranche 2 code (vault baseline `5d89acf`). Its statements that the contract has no upgrade entry point and that code, assets, dependency identities, risk limits and borrowing mode cannot change after deployment hold for that code. The Tranche 3 revision of the vault, pricing and adapter contracts is upgradable until a lock function is called (Etesia decisions A129, A140 and A149, 2026-12-09); the revision's documents are written with it (Tranche 3 tasks D7-02 and D7-27).
+**Scope:** the contract behaviour stated on this page is that of release `v0.2.0-rc.2` (commit `7ad4226`); the local verification of 2026-09-18, the testnet manifest named below, the local archival drill, the rotation simulation and the testnet role accounts under Custody are records of the Tranche 2 code and its testnet vaults.
 
 Local D2 contract behavior, verified 2026-09-18. Live identities and limits come
 from the deployment manifest; the testnet one is
@@ -15,7 +15,7 @@ fixture deployment; never use its price feeds or known keys on another network.
    `preview_redeem(shares)`. Share units are 12 decimals; USDC units are 7.
 2. If fees are more than one year behind, call `checkpoint_fees()` repeatedly
    until `last_fee` is within one year of ledger time. Each call preserves elapsed
-   entitlement and requires no role authorization.
+   entitlement and requires the executor's authorization.
 3. With healthy pricing and enough USDC, sign a bounded exit directly:
 
 ```sh
@@ -29,22 +29,27 @@ The owner supplies these variables from their reviewed transaction. A failed
 call leaves ownership and custody unchanged. Signing as a delegated operator
 requires an unexpired share allowance. Never infer settlement from a simulation.
 
-## Restore liquidity without the executor
+## Restore liquidity
 
-Anyone can call `unwind(actions, nonce, deadline)` with a reviewed Soroswap quote
-translated to Aggregator v3 `routes` of `Hop::Soroswap` through configured pairs;
-the vault authorizes only the input transfer to v3. Read the current nonce first.
+Only the executor can call `unwind(actions, nonce, deadline)`, with a reviewed quote
+translated to Aggregator v3 `routes` of `Hop::Soroswap`, `Hop::Aqua`, `Hop::Sushi`
+or `Hop::Comet` through configured pools (`route_contracts`, and `aqua_pools` for
+Aquarius); a `Hop::Phoenix` is refused.
+The vault authorizes only the input transfer to v3. Read the current nonce first.
 Only withdrawals, repayments, collateral release and swaps toward USDC or an
-actually owed asset are allowed. Non-USDC debt-asset purchases cannot exceed debt minus existing spot
-holdings, and must be consumed by debt repayment within the same unwind (one atom
-of repayment rounding per asset is tolerated). Reward-only assets can be sold but
-cannot be purchased. Proceeds stay in the vault. Per-leg/slippage/aggregate loss
-and turnover limits still apply; consumed window budget is not reset by cash flows.
+actually owed asset are allowed. A non-USDC debt-asset purchase cannot exceed debt minus existing spot
+holdings by more than `max_slippage_bps` of that shortfall, and must be consumed by
+debt repayment within the same unwind, within the same tolerance plus one atom of
+repayment rounding per asset. Reward-only assets can be sold but
+cannot be purchased. Proceeds stay in the vault. Per-leg and slippage limits still
+apply. The window's turnover and loss limits apply unless the call's legs are only
+buy-backs, repayments and collateral releases; consumed window budget is not reset
+by cash flows. Unlike `execute`, `unwind` has no spot floor and no cooldown.
 The next 17,280-ledger window permits another bounded recovery budget. No new
 borrowing can finance an exit.
 
 [`local-smoke.py`](../scripts/local-smoke.py) constructs a complete swap/action
-payload and invokes public unwind independently of target execution, through
+payload and invokes unwind independently of target execution, through
 mainnet v3, router, factory and pair code on an Etesia-made
 local pair. A live quote's route amounts must sum to `amount` minus v3's
 `protocol_bps` fee, and `minimum` must clear the vault's Reflector floor, which is
@@ -54,20 +59,26 @@ is available.
 
 `recover_supply(asset, amount)` withdraws unencumbered supply and verifies spot
 plus claim conservation, with at most one atomic-unit rounding loss. `repay(asset,
-amount)` verifies that debt reduction covers actual cash spent. Both are public,
+amount)` verifies that debt reduction covers actual cash spent. Both are executor-only,
 price-independent and callable while paused. They cannot trade, release collateral
-or increase debt. Material unclaimed rewards still require realization. Frozen
+or increase debt. Frozen
 protocols or insufficient pool liquidity can block recovery; preserve shares and
-retry after the external condition changes. `claim_rewards()` uses only the
-configured pool/reward identity and verifies actual receipts.
+retry after the external condition changes. `claim_rewards()`, also executor-only,
+needs a Reward asset in the configured asset list (a Reward asset's target weight
+must be 0), uses only the configured pool/reward identity and verifies actual
+receipts. A pending reward does not make priced calls revert.
 
 For the separate borrowing fixture, repay liabilities and release collateral
 under fresh pool health checks before standard payout. An unwind may finish above
 the debt ceiling or below the health buffer only when it strictly reduces debt
 and debt/equity without worsening pool risk-weighted health. This permits partial
 swap-and-repay recovery after adverse moves; collateral release that worsens an
-already deficient health ratio remains rejected. The current conservative
-interface blocks USDC exits with any residual debt/collateral. The flagship vault
+already deficient health ratio remains rejected. A USDC exit with debt open is
+allowed up to a bound: the payout comes from spot USDC, then from released USDC
+collateral, and the state left must keep debt within `max_debt_bps` of equity and
+health at or above `min_health_bps`; `max_withdraw` returns that bound. With
+`borrowing` off, Collateral, Release and Borrow requests are refused, and the
+configuration cannot switch `borrowing` off while collateral or debt is open. The flagship vault
 has borrowing off.
 
 ## Price outage and pause
@@ -78,7 +89,7 @@ change with valid pricing. Oracle restoration alone does not restore pool liquid
 
 Direct holders can call `redeem_in_kind(shares, owner, receiver, minima, deadline)`
 when all holdings are transferable spot tokens and actual supply/collateral/debt
-and material unclaimed rewards are zero. Read the canonical asset order from
+are zero. Read the canonical asset order from
 `config` to construct `minima`. Catch up management fees first. With unavailable
 NAV the event reports the waived share fraction and retained HWM, not a USDC fee.
 The DeFindex adapter always requires USDC and cannot take this exception.
@@ -88,7 +99,8 @@ The DeFindex adapter always requires USDC and cannot take this exception.
 Instance state contains config, supply, HWM/dust/time, nonce/version, guard,
 target and pending timelock. Balances and allowances use persistent storage.
 Mutations extend instance and touched entries at a 172,800-ledger threshold to
-518,400 ledgers. `extend_ttl(owners, spenders)` touches up to 16 owners/spenders;
+518,400 ledgers. `extend_ttl(owners, spenders)` is executor-only and touches up to
+16 owners and 16 spenders, refusing more;
 code TTL must also be maintained through Stellar's code-extension transaction.
 Blend positions belong to the pool and require its own supported restoration.
 Temporary storage is not used for ownership/accounting.
@@ -127,31 +139,41 @@ extended to 518,400 ledgers on every touch.
 
 ## Deployment
 
-Code citations in this and the next two sections are at vault `11992f9`.
+Code citations in this and the next two sections are at vault `7ad4226`, release
+`v0.2.0-rc.2`.
 
 The constructor `__constructor(config, seed_from)` requires the admin's
 authorization, and the seed payer's when it differs
-(`contracts/vault/src/lib.rs:118-122`). It rejects invalid fee terms
-(`fees.rs:9-17`) and out-of-range limits: at most 8 assets in strict address order,
-16 route contracts and 7 pool assets; `max_price_age` 1–3,600 s; slippage at most
-100 bps, leg 2,000, turnover 10,000, loss 200, debt 5,000; health at least 12,500
-bps; a nonzero cooldown (`lib.rs:124-164`). Each asset's decimals are read from its
+(`contracts/vault/src/lib.rs:301-305`). It rejects invalid fee terms
+(`fees.rs:9-16`) and out-of-range limits (`lib.rs:52-122`); the full list of bounds
+is in section 4.2 of the [revision specification](revision-specification.md). Each asset's decimals are read from its
 token contract, and exactly one Settlement asset must be the 7-decimal USDC. The
 constructor transfers the 1,000 USDC seed (`types.rs:7`) from `seed_from` and
-credits the seed shares to the vault itself (`lib.rs:165-195`); deposits to the
-vault's own address fail `SeedLocked` (`lib.rs:66-67`).
+credits the seed shares to the vault itself (`lib.rs:310-338`); deposits to the
+vault's own address fail `SeedLocked` (`lib.rs:141-143`).
 
-The contract has no upgrade entry point. Code, assets, dependency identities, risk
-limits and borrowing mode cannot change after deployment; only fee terms, roles and
-`Resume` change, through the timelock below ([interfaces](interfaces.md)). A new
-code revision or limit set is a new deployment, and holders leave the old one
-through its own exits. Deploy the attested release asset published by the
+Until the admin calls `lock`, the admin can replace the vault's code with `upgrade`
+and change its configuration with `configure` or `migrate`, directly and with no
+timelock (`upgrade.rs:70-136`). Both configuration calls check the constructor's
+bounds and cannot change `usdc`, the roles or the fee terms (`upgrade.rs:14-23`). The
+pricing provider has its own `upgrade`, `migrate` and `lock`, authorized by the
+authority address stored at its construction (`contracts/pricing/src/lib.rs:144-196`),
+and the adapter has `upgrade`, authorized by the vault's admin and refused once the
+vault is locked (`contracts/adapter/src/lib.rs:243-253`). After the vault's lock, its
+code and configuration and the adapter's code cannot change; the provider is locked
+by its own `lock`. Fee terms, roles and `Resume` change only through the
+timelock below, before and after the lock ([interfaces](interfaces.md)). After the
+lock, a new code revision or limit set is a new deployment, and holders leave the
+old one through its own exits. Deploy the attested release asset published by the
 [release workflow](../.github/workflows/release.yml), on testnet as on mainnet. Record its SHA-256 and the network's current
 resource limits, and verify `config()` against the reviewed manifest before any
 deposit. Release `v0.2.0-rc.1` was deployed on testnet by
 `scripts/testnet-release.py`, which checks each downloaded asset against
 `deploy/releases/SHA256SUMS`, uploads it as it is, deploys by hash and compares
-`config()` with its input; the result is `deploy/testnet/t3-vault.json`. The
+`config()` with its input; the result is `deploy/testnet/t3-vault.json`. Release
+`v0.2.0-rc.2` is applied to that deployment by `scripts/testnet-release-2.py`, which
+upgrades the pricing provider and the vault to the release assets, checked against
+the same file, migrates the vault and deploys the DeFindex adapter. The
 earlier testnet vaults were deployed by `scripts/testnet-deploy.py vaults` from the
 optimized WASM built by `scripts/check.sh` ([local RPC guide](local-rpc.md)) into
 `deploy/testnet/pre-2026-12-16-reset.json`.
@@ -159,22 +181,22 @@ optimized WASM built by `scripts/check.sh` ([local RPC guide](local-rpc.md)) int
 ## Signer roles
 
 `Config` holds three role addresses: `admin`, `executor` and `guardian`
-(`types.rs:78-80`). Fee shares go to `fees.recipient` (`types.rs:63`,
+(`types.rs:91-93`). Fee shares go to `fees.recipient` (`types.rs:73`,
 `fees.rs:96`), which signs nothing in the vault.
 
 | Role | Can call | Code |
 | --- | --- | --- |
-| Admin | Authorize the constructor; `announce(change)`, one pending change at a time | `lib.rs:119`; `governance.rs:21-26` |
-| Executor | `publish_target` and `execute`, both refused while paused | `execution.rs:526-531, 545-556` |
+| Admin | Authorize the constructor; `announce(change)`, one pending change at a time; `apply_change(hash)` at or after `earliest`; `upgrade`, `migrate`, `configure` and `lock`, until the lock; the adapter's `bind` and `upgrade` | `lib.rs:302`; `governance.rs:21-26, 71-77`; `upgrade.rs:70-136`; `adapter/src/lib.rs:232-253` |
+| Executor | `publish_target` and `execute`, both refused while paused; `unwind`, `recover_supply`, `repay`, `claim_rewards`; `collect_fees`, `checkpoint_fees`, `extend_ttl` | `execution.rs:646-651, 665-678, 757-759, 815-817, 835-837, 850-852`; `lib.rs:638-648, 713-718` |
 | Guardian | `pause()`; `cancel(hash)` of the pending change | `governance.rs:11-13, 60-65` |
-| New role holder | Authorizes its own appointment inside `apply_change` | `governance.rs:85-89` |
-| Anyone | `apply_change(hash)` at or after `earliest`; `unwind`, `recover_supply`, `repay`, `claim_rewards`; `collect_fees`, `checkpoint_fees`, `extend_ttl` | `governance.rs:71-75`; `execution.rs:606, 650, 669, 683`; `lib.rs:470-481, 543` |
-| Holder or operator | Deposits, withdrawals and redemptions for its own shares | `lib.rs:69-71, 90` |
+| New role holder | Authorizes its own appointment inside `apply_change` | `governance.rs:86-90` |
+| Pricing provider's authority | The provider's `upgrade`, `migrate` and `lock` | `pricing/src/lib.rs:144-196` |
+| Holder or operator | Deposits, withdrawals and redemptions for its own shares | `lib.rs:144-147, 188-189, 662` |
 
 The guardian cannot unpause: `Resume` is an admin announcement that applies after
-the delay and only with positive equity (`governance.rs:96-101`). Pausing blocks
+the delay and only with positive equity (`governance.rs:97-102`). Pausing blocks
 issuance, `publish_target` and `execute`, not exits or recovery
-(`lib.rs:49-52`, `execution.rs:529, 554`). The executor chooses targets within the
+(`lib.rs:125-127`, `execution.rs:649-651, 676-678`). The executor chooses targets within the
 hard limits; the contract does not prove that it ran the quant model
 ([interfaces](interfaces.md)).
 
@@ -182,11 +204,12 @@ hard limits; the contract does not prove that it ran the quant model
 
 A role changes only through the timelock. `announce(Change::Role(role, address))`
 stores one pending change whose hash binds the network id, the vault, the current
-`version` and the change (`governance.rs:30-43`). It applies no earlier than
+`version` and the change (`governance.rs:31-43`). It applies no earlier than
 `ROLE_DELAY` = 34,560 ledgers later, about 48 hours at 5 s per ledger
-(`governance.rs:44-48`, `types.rs:12`). `apply_change` checks the hash and the
+(`governance.rs:44-48`, `types.rs:12`). `apply_change` requires the admin's
+authorization, checks the hash and the
 ledger, requires the new address's authorization, refuses the vault's own address,
-sets the role and increments `version` (`governance.rs:71-115`). A version bump
+sets the role and increments `version` (`governance.rs:71-116`). A version bump
 makes any other announcement for the old version unappliable. While a change is
 pending, `announce` fails `Timelock` (#18), so a pending `Resume` blocks a rotation
 until it is applied or cancelled.
@@ -205,7 +228,7 @@ stellar contract invoke --id "$VAULT" --source "$ADMIN_KEY" --network "$NETWORK"
 
 4. During the delay, the guardian checks the pending change against the reviewed
    request and cancels anything else with `cancel --hash "$HASH"`.
-5. At or after `earliest`, apply with the new holder's authorization, for example
+5. At or after `earliest`, apply with the admin's and the new holder's authorization, for example
    with the new holder as the source account:
 
 ```sh
@@ -223,11 +246,13 @@ stellar contract invoke --id "$VAULT" --source "$NEW_KEY" --network "$NETWORK" -
 A simulation of steps 3 and 5 on the testnet guard vault on 2026-11-11 parsed both
 argument forms and failed `Timelock` (#18), as expected with `Resume` pending.
 
-**Compromise.** A stolen admin key can only announce, so the guardian's `cancel`
+**Compromise.** Until the lock, a stolen admin key can upgrade the vault and the
+adapter and change the vault's configuration directly, with no timelock and no
+guardian `cancel`. After the lock it can only announce and apply, so the guardian's `cancel`
 within the delay is the control. A stolen guardian key can pause and cancel every
 announcement, including the guardian's own replacement, so it can hold the vault
-paused indefinitely; exits and recovery stay available, and the remedy is a new
-deployment. A stolen executor key is bounded by the onchain limits; pause the vault,
+paused indefinitely; exits and recovery stay available, and the remedy is an
+upgrade while the vault is not locked, and a new deployment after the lock. A stolen executor key is bounded by the onchain limits; pause the vault,
 then rotate the executor. The D6-03 monitor does not alert on `pending_change()`,
 so the guardian's review in step 4 is manual.
 

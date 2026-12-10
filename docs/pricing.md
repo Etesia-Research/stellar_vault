@@ -1,8 +1,6 @@
 # D3 pricing provider
 
-**Tranche 3 note — 2026-12-09:** this document describes the Tranche 2 provider. “Deploy a new provider and a new vault to change immutable mappings” and the “Immutable configuration” of `config()` describe that code: in the Tranche 3 revision the pricing contract is upgradable until a lock of its own (Etesia decisions A140 and A149, 2026-12-09). The asset scope below (XLM/AQUA/ETH/BTC and USTRY, A48) is amended for the Tranche 3 mainnet vault, which launches with USDC, XLM, AQUA and USTRY, without ETH and BTC (A148).
-
-Current A48 qualification scope excludes SHX: XLM/AQUA/ETH/BTC and USTRY require sources, with USDC as settlement. The generic constructor capacity below is not an approved asset list. Mainnet routing and liquidity for each asset are measured in the [limits calibration](tranche-2/d6-02-limits-v1.md#finding-2-mainnet-soroswap-liquidity-covers-only-xlm-and-ustry); see also [acceptance](d3-acceptance.md).
+The A48 qualification scope excludes SHX: XLM/AQUA/ETH/BTC and USTRY require sources, with USDC as settlement; A148 narrows the mainnet vault to USDC, XLM, AQUA and USTRY, without ETH and BTC. The generic constructor capacity below is not an approved asset list. Mainnet routing and liquidity for each asset are measured in the [limits calibration](tranche-2/d6-02-limits-v1.md#finding-2-mainnet-soroswap-liquidity-covers-only-xlm-and-ustry); see also [acceptance](d3-acceptance.md).
 
 Implemented locally **2026-09-18**, on vault baseline `8aa9290`. See [acceptance](d3-acceptance.md) and the
 [network/source manifest](evidence/d3-network-manifest.json).
@@ -14,34 +12,57 @@ deployed on Stellar testnet ([manifest](../deploy/testnet/pre-2026-12-16-reset.j
 
 ## Contract and units
 
-[`contracts/pricing`](../contracts/pricing/src/lib.rs) builds `etesia_pricing`.
-Its constructor fixes the USDC contract and up to seven non-USDC source mappings.
-There is no administrator, price setter, upgrade entrypoint or source-switching
-method. Deploy a new provider and a new vault to change immutable mappings.
+[`contracts/pricing`](../contracts/pricing/src/lib.rs) builds `etesia_pricing`
+with soroban-sdk 29.0.1. Its constructor takes a configuration (the USDC contract
+and one to seven non-USDC source mappings) and the address of its authority.
+There is no price setter, configuration call or source-switching method. The
+authority can replace the code with `upgrade`, store a new configuration with the
+`migrate` that follows an upgrade, and end both with `lock`; section 7.6 of the
+[revision specification](revision-specification.md) states the rules of the three.
 The deployment caller must verify the source manifest and provider configuration
-hash before funding the vault; constructors do not prove issuer/wrapper parity.
+hash before funding the vault; neither the constructor nor `migrate` proves
+issuer/wrapper parity.
 
 | Entrypoint | Behavior |
 | --- | --- |
-| `config()` / `config_hash()` | Immutable configuration and SHA-256 of its canonical Soroban XDR |
+| `__constructor(c, authority)` | Checks `c` (below), stores it, the authority and the code's schema version (1) |
+| `config()` / `config_hash()` | Stored configuration and SHA-256 of its canonical Soroban XDR |
 | `mark(asset)` | Vault `Mark { price, timestamp }`; errors on unavailable input, with no last-good fallback |
 | `diagnose(asset)` | Configured source, valid feed legs read so far, mark and error code; the mark stays zero unless evaluation fully succeeds |
+| `upgrade(new_wasm_hash)` | Replaces the contract's code; publishes `upgrade` |
+| `migrate(c)` | With the stored schema version behind the code's, checks `c` as the constructor does, stores it and the code's version; publishes `migrate` |
+| `lock()` | Sets the lock flag, after which `upgrade` and `migrate` refuse; publishes `lock` |
+| `locked()` / `schema_version()` / `authority()` | The lock flag, the stored schema version and the authority's address |
 
-Pricing is **Reflector only**. The provider is stateless: it stores only its
-configuration and reads no pool, history or second source. `mark.price` is
+`config`, `config_hash`, `diagnose` and `mark` return `Schema` while the stored
+schema version differs from the code's, between an upgrade and its migration;
+the vault's priced calls then revert. `locked`, `schema_version` and `authority`
+answer whatever the stored version is.
+
+Pricing is **Reflector only**. The provider keeps no price state: it stores its
+configuration, its authority's address, its schema version and, once set, its
+lock flag, and reads no pool, history or second source. `mark.price` is
 Reflector USDC per whole asset at `10^12`; `timestamp` is the oldest feed leg.
 USDC/USDC is one at ledger time. Unknown assets fail. The vault rejects an oracle
 call failure, a nonpositive price, a future timestamp or age above `max_price_age`.
 
-Each Reflector read validates `base`, `decimals`, public `resolution()` in seconds,
-and the exact configured `lastprice` key. All legs must be present, positive,
+At construction and at a migration, the provider reads each feed's `base`,
+`decimals` and public `resolution()` in seconds and compares them with the
+configuration: `identity` (`pricing/sources.rs:22-41`),
+called from `validate` (`pricing/lib.rs:76-81`). A price read does not repeat
+that check; it calls `lastprice` with the exact configured key. All legs must be present, positive,
 nonfuture and within their own `max_age` (1 to 3,600 seconds). A direct feed must
 have base `Stellar(USDC)` and needs no denominator. A conversion has one same-base
 USDC leg, keyed by exact `Stellar(USDC)` or the explicit `Other("USDC")` reference.
 The latter's settlement-token basis remains a manifest approval requirement.
-Never assume USDC/USD is one. SDK 22 wire structs use a zero-or-one-element vector
-for the optional leg; the constructor rejects multiple conversion legs, duplicate
-or USDC source assets, feed decimals above 18 and zero resolution.
+Never assume USDC/USD is one. The wire structs use a zero-or-one-element vector
+for the optional leg. The constructor, and `migrate` when it stores, reject with
+`Config` an empty source list or more than seven sources, multiple conversion
+legs, duplicate or USDC source assets, feed decimals above 18, a `max_age`
+outside 1 to 3,600 seconds, zero resolution and a base or conversion key other
+than above; a failed `base`, `decimals` or `resolution` call returns
+`Invocation` and a value that differs returns `Identity`. Section 7.6 of the
+revision specification gives `migrate`'s other refusals.
 
 Normalization uses `floor((n/10^nd)/(d/10^dd)*10^12)` with U256 intermediates,
 up to 18 decimals, and one final rounding. Overflow or a zero normalized result
@@ -49,14 +70,18 @@ fails closed.
 
 ## Failure and restoration
 
-Configuration is in instance storage; TTL is extended to 120,960 ledgers when
-below 60,480 on every read. This storage lifetime is independent of economic
+These values are in instance storage; TTL is extended to 120,960 ledgers when
+below 60,480 on every read of the configuration (`config`, `config_hash`,
+`diagnose`, `mark`). This storage lifetime is independent of economic
 freshness. After feed restoration, old timestamps still fail age checks. Keep
 provider code, instance and upstream feed entries alive using normal network TTL
 operations; the provider cannot restore an archived code/instance or feed.
 
 Errors: `1 Config`, `2 Unknown`, `3 Invocation`, `4 Identity`, `5 Missing`,
-`6 Invalid`, `7 Future`, `8 Stale`, `9 Overflow`. Diagnostics use zero for success.
+`6 Invalid`, `7 Future`, `8 Stale`, `9 Overflow`, `10 Locked`, `11 Schema`.
+`Identity` is raised at construction and migration only. `Locked` and `Schema`
+are refusals of `upgrade`, `migrate` and `lock` (section 7.6), and `Schema` is
+also the reads' answer while a migration is pending. Diagnostics use zero for success.
 A failed priced action rolls back; automatic refusal does not set/clear the
 vault guardian pause bit. Pricing recovers permissionlessly once every feed leg is
 valid again. D2 qualified basket exits and price-independent position recovery
@@ -73,7 +98,8 @@ corepack pnpm install --frozen-lockfile
 # The D3 mainnet probe and quotes ran from commit b318771 (SDK 13.3.0); check it out to reproduce them:
 node tools/source-probe/probe.cjs docs/evidence/new-probe.json
 python3 tools/source-probe/quotes.py docs/evidence/new-probe.json docs/evidence/new-quotes.json
-# probe.cjs now holds the D4-02 testnet modes (doc/d4-02-implementation-plan.md in the workspace).
+# probe.cjs now takes a mode: the D4-02 testnet reads and tx, and one mainnet read (activation).
+# The D3 local smoke below also ran from b318771; it does not deploy the released contracts.
 # Start scripts/local-node.py with a fresh ignored directory in another terminal.
 python3 scripts/d3-local-smoke.py
 python3 scripts/d3-local-smoke.py --conversion
@@ -86,8 +112,8 @@ WASM hashes, and downloads the checked upstream pair WASM under ignored local
 artifacts. Its pool reads are liquidity research only; they do not feed pricing.
 It only invokes read methods through unsigned
 simulation; it has no signing/submission path. Primitive return-value decoding
-avoids SDK 13 parsing of newer protocol-28 transaction metadata. The pinned
-CLI 22 cannot decode the current Reflector v6 specification; local RPC uses an
+avoids SDK 13 parsing of newer protocol-28 transaction metadata. The CLI 22
+pinned at that commit cannot decode the current Reflector v6 specification; local RPC uses an
 explicit controlled Reflector ABI fixture.
 No claim of running deployed Reflector v6 on the protocol-22 node is made.
 `local-resources.cjs` runs on SDK 17.3.0 since D4-02. On protocol 23 and later it records
@@ -105,7 +131,7 @@ monitoring for code hashes, metadata, admin changes and feed age; have the
 guardian pause on an unexpected code identity and require
 review plus D2's timelocked resume. This operational control is specified but not
 implemented as a D4 service. Direct priced exits remain subject to D2 pause
-semantics; monitoring is not an atomic onchain code-hash lock in SDK 22.
+semantics; monitoring is not an atomic onchain code-hash lock in soroban-sdk 29.0.1.
 
 Reflector is the single price source. There is no second-source or TWAP check:
 a stale-but-within-age or wrong Reflector price flows straight into vault

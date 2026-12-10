@@ -1,190 +1,314 @@
-# D2 interface contract
+# Contract interfaces
 
-**Tranche 3 note — 2026-12-09:** this document describes the Tranche 2 code (vault baseline `5d89acf`). Where it says that the code, the borrowing mode, the flagship's borrowing/collateral use or the pricing provider is immutable, it describes that code. In the Tranche 3 revision the vault, the pricing provider and the adapter are upgradable until a lock function is called (Etesia decisions A129, A140 and A149, 2026-12-09), and the flagship vault borrows XLM for a synthetic short (A115); the revision's interface is specified in its own documents (Tranche 3 tasks D7-02 and D7-27).
+This page is the interface of release 2 of the vault, the pricing provider and the DeFindex adapter: tag
+`v0.2.0-rc.2`, commit `7ad4226`, storage schema 2. It lists names, signatures, callers, types, errors and events.
+The rules behind them are stated in the [revision specification](revision-specification.md), and this page points
+there by section number.
 
-Implemented locally on 2026-09-18. The immutable source pins and validation scope
-are recorded in [acceptance](acceptance.md). The generated contract specification
-is embedded in each optimized WASM; Rust public types are in
-[`types.rs`](../contracts/vault/src/types.rs).
+Amounts are `i128`. USDC has seven decimals and vault shares twelve. A mark is the USDC price of one whole asset with
+twelve decimals. A `deadline` is a ledger timestamp in seconds. The SDK's `Env` parameter is not part of the wire
+interface and is left out below. Roles are in [revision specification](revision-specification.md), section 3.
 
-## SEP-41 and SEP-56 draft 0.1.2
+## Vault
 
-All amounts are signed `i128`, rejected when negative. USDC amounts have seven
-decimals, shares twelve. Positive flow inputs are bounded by `MAX_AMOUNT`.
-The SDK-only `Env` parameter is absent from the wire ABI.
+The vault has 62 entry points, the constructor included. It is a SEP-56 vault whose shares are a SEP-41 token.
 
-| Methods | Authorization, result and rounding |
+**Migration window.** While the stored schema version differs from the code's, only `upgrade`, `migrate`, `locked`,
+`schema_version` and `authority` answer; every other entry point reverts, with `Schema` unless an argument check
+fails first ([revision specification](revision-specification.md), section 7).
+
+### Public: depositor flows and share token (14)
+
+The caller named in the right column must authorize the call.
+
+| Signature | Authorization |
 | --- | --- |
-| `query_asset()` | USDC contract identity |
-| `total_assets()`, `total_supply()` | Economic net assets; actually minted supply, respectively. The latter excludes unminted pending fees. |
-| `convert_to_shares(assets)`, `convert_to_assets(shares)` | Simulate both pending fees; round down; no writes |
-| `preview_deposit(assets)`, `preview_redeem(shares)` | Same fee-adjusted downward conversion |
-| `preview_mint(shares)`, `preview_withdraw(assets)` | Same fee-adjusted conversion, rounded up |
-| `deposit(assets, receiver, from, operator)` | Operator and asset provider authenticate; returns shares |
-| `mint(shares, receiver, from, operator)` | Same auth; returns assets paid |
-| `withdraw(assets, receiver, owner, operator)` | Operator authenticates; delegated operator consumes owner's share allowance; returns shares burned |
-| `redeem(shares, receiver, owner, operator)` | Same auth; returns USDC paid |
-| `max_deposit(receiver)`, `max_mint(receiver)` | Conservative implementation limits; zero for paused, invalid-price or locked-seed receiver states |
-| `max_withdraw(owner)`, `max_redeem(owner)` | Executable idle-USDC limits, rounded down and capped by holder entitlement; zero while debt/collateral remains |
-| `balance(id)`, `allowance(from, spender)`, `decimals()`, `name()`, `symbol()` | SEP-41 metadata/read methods; expired allowances read zero |
-| `approve(from, spender, amount, expiration_ledger)` | Owner authenticates; expiration is inclusive |
-| `transfer(from, to, amount)`, `burn(from, amount)` | Owner authenticates; seed cannot move or burn; direct burn settles fees first |
-| `transfer_from(spender, from, to, amount)`, `burn_from(spender, from, amount)` | Spender authenticates and consumes unexpired allowance |
+| `deposit(assets: i128, receiver: Address, from: Address, operator: Address) -> i128` (shares minted) | `operator`, and `from` if different |
+| `deposit_bounded(assets, receiver, from, operator, min_shares: i128, deadline: u64) -> i128` | As `deposit` |
+| `mint(shares: i128, receiver: Address, from: Address, operator: Address) -> i128` (assets paid) | As `deposit` |
+| `mint_bounded(shares, receiver, from, operator, max_assets: i128, deadline: u64) -> i128` | As `deposit` |
+| `withdraw(assets: i128, receiver: Address, owner: Address, operator: Address) -> i128` (shares burned) | `operator`; an operator other than `owner` spends the owner's allowance |
+| `withdraw_bounded(assets, receiver, owner, operator, max_shares: i128, deadline: u64) -> i128` | As `withdraw` |
+| `redeem(shares: i128, receiver: Address, owner: Address, operator: Address) -> i128` (assets paid) | As `withdraw` |
+| `redeem_bounded(shares, receiver, owner, operator, min_assets: i128, deadline: u64) -> i128` | As `withdraw` |
+| `redeem_in_kind(shares: i128, owner: Address, receiver: Address, minima: Vec<i128>, deadline: u64) -> Vec<i128>` | `owner` |
+| `approve(from: Address, spender: Address, amount: i128, expiration_ledger: u32)` | `from` |
+| `transfer(from: Address, to: Address, amount: i128)` | `from` |
+| `transfer_from(spender: Address, from: Address, to: Address, amount: i128)` | `spender` |
+| `burn(from: Address, amount: i128)` | `from` |
+| `burn_from(spender: Address, from: Address, amount: i128)` | `spender` |
 
-**Draft qualification:** `max_redeem` is liquidity-limited, rather than always
-returning the entire balance as the draft describes. Economic claim and executable
-liquidity are deliberately separate. Views requiring NAV can fail on missing
-external claims/rewards or overdue fee catch-up; callers must handle contract
-errors. A standard USDC exit never substitutes a basket or queue receipt.
-Standard signatures and deposit/withdraw event fields match the pinned draft;
-this is not an unqualified claim of every draft semantic.
+Exits are in [revision specification](revision-specification.md), section 9.
 
-Each flow also has a `_bounded` variant with the same first four arguments plus
-`min_shares`, `max_assets`, `max_shares` or `min_assets`, respectively, followed by
-`deadline` (UTC seconds). Prefer these for signed user transactions. Conversions
-are estimates without liquidity guarantees. Standard methods use the same math.
+### Public views (30)
 
-`redeem_in_kind(shares, owner, receiver, minima, deadline)` authenticates the
-owner, requires one minimum per canonically ordered asset, and verifies actual
-zero supply/collateral/debt and no material unclaimed rewards. Management fees
-settle first. With valid NAV, performance fees settle too; with unavailable NAV,
-only the exiting fraction is waived, with no invented USDC valuation.
+| Signature | Returns |
+| --- | --- |
+| `config() -> Config`, `state() -> State`, `holdings() -> Vec<Holding>` | Stored configuration, stored state, positions per asset |
+| `query_asset() -> Address`, `liquid_assets() -> i128` | USDC; the vault's spot USDC |
+| `total_assets() -> i128`, `total_supply() -> i128` | Equity on the marks; minted shares |
+| `balance(id: Address) -> i128`, `allowance(from: Address, spender: Address) -> i128` | Share balance; unexpired allowance |
+| `decimals() -> u32`, `name() -> String`, `symbol() -> String` | 12, "Etesia Vault", "ETESIA" |
+| `convert_to_shares(assets: i128) -> i128`, `convert_to_assets(shares: i128) -> i128` | Conversions after pending fees, rounded down |
+| `preview_deposit(assets: i128) -> i128`, `preview_redeem(shares: i128) -> i128` | As the conversions |
+| `preview_mint(shares: i128) -> i128`, `preview_withdraw(assets: i128) -> i128` | Conversions rounded up |
+| `max_deposit(receiver: Address) -> i128`, `max_mint(receiver: Address) -> i128` | Deposit limits |
+| `max_withdraw(owner: Address) -> i128`, `max_redeem(owner: Address) -> i128` | Exit limits ([revision specification](revision-specification.md), section 9.2) |
+| `target() -> Target`, `target_hash(target: Target) -> BytesN<32>`, `holdings_hash() -> BytesN<32>` | Stored target; a target's hash; the hash a target must carry |
+| `pending_change() -> Option<Pending>` | The announced change, if any |
+| `locked() -> bool`, `schema_version() -> u32`, `authority() -> Address` | Lock flag, stored schema version, the admin (answer in a migration window) |
+| `executor() -> Address` | The executor |
 
-## Plans, roles and external boundaries
+### Executor (9)
 
-`publish_target(Target)` requires executor auth. Canonical SHA-256 input is the
-Soroban XDR tuple `(Symbol("target_v1"), Target)`. `Target` binds network, vault,
-epoch/expiry, model/dataset hashes, ordered identities/weights, residual-yield
-fraction, equity, fee-adjusted supply and a raw spot/Blend-position holdings hash.
-The reference hash excludes accrued interest so ledger-time accrual alone does
-not invalidate sizing. Publication compares current balances; execution permits
-at most 100 bps equity/supply drift. New holdings or larger drift require a fresh
-publication. Golden vectors are shared with Python in
-[`fixtures/d2-target-v1.json`](../fixtures/d2-target-v1.json).
+| Signature |
+| --- |
+| `publish_target(target: Target) -> BytesN<32>` |
+| `execute(plan: Plan)` |
+| `unwind(actions: Vec<Action>, nonce: u64, deadline: u64)` |
+| `recover_supply(asset: Address, amount: i128)` |
+| `repay(asset: Address, amount: i128)` |
+| `claim_rewards() -> i128` |
+| `collect_fees() -> State`, `checkpoint_fees() -> State` |
+| `extend_ttl(owners: Vec<Address>, spenders: Vec<Address>)` |
 
-`execute(Plan)` binds target hash/epoch, nonce, configuration version, deadline,
-and up to eight typed actions. It requires executor auth and a strict reduction
-in target distance. Supply includes only the approved settlement asset. Lending
-cannot exceed the chosen fraction (at most 1,000 bps) of residual reserve.
-Shrinking reserves block incompatible allocations until claims are withdrawn;
-permissionless partial recovery remains available when a full correction cannot
-fit one plan. Normal plans preserve already-established 2.5% liquid buffers;
-initial buffer deficits can be built up in bounded steps. Reward-only assets cannot
-be swap outputs; held rewards can still be sold or routed through as intermediate
-assets without increasing their final balance. Recovery is independent of strategy
-targets and can reduce an overweight position in bounded steps.
+Targets are in section 6, `unwind` in section 10.2 and swap venues in section 11 of the
+[revision specification](revision-specification.md). The executor chooses targets within the contract's limits; the
+contract does not prove that it ran the quant model.
 
-Recovery purchases of non-USDC debt assets are capped by actual outstanding debt
-minus already-held spot tokens, using measured output. Across the whole unwind,
-purchases must be covered by debt reduction, allowing at most one atomic unit per
-asset for Blend repayment rounding and requiring positive debt reduction. If debt
-or pool health remains outside its normal limit, the unwind must strictly reduce
-economic debt and debt/equity, and preserve or improve pool risk-weighted health.
-Fresh prices and all leg, loss and turnover limits still apply. Ordinary execution
-must satisfy the full configured limits.
+### Admin (7) and guardian (2)
 
-Only `Swap`, `Supply`, `Withdraw`, `Collateral`, `Release`, `Borrow`, `Repay`
-are executable. Flagship borrowing/collateral use is immutable off. Total debt
-is capped at 50% of equity at constructor maximum, implying at most 150% gross
-assets; flagship risk/XLM exposure has a 40% per-asset ordinary-plan cap. Health
-uses the pinned pool's risk factors and oracle, with at least 125% coverage.
-Standard exits conservatively require **all** debt and collateral recovered;
-proportional leveraged payout optimization is not activated.
+| Signature | Caller |
+| --- | --- |
+| `__constructor(config: Config, seed_from: Address)` | `config.admin`, and `seed_from` if different |
+| `announce(change: Change) -> BytesN<32>` | Admin |
+| `apply_change(hash: BytesN<32>)` | Admin, and the new holder for a role change |
+| `configure(config: Config)` | Admin |
+| `upgrade(new_wasm_hash: BytesN<32>)`, `migrate(config: Config)`, `lock()` | Admin |
+| `pause()` | Guardian |
+| `cancel(hash: BytesN<32>)` | Guardian |
 
-`Config.router` holds the Soroswap Aggregator v3 (mainnet code SHA-256
-`437653282e9c93b0b4d736d8fde01bf002adefb61bfb75917e609f5336ee3190`, pinned in
-`fixtures/wasm/SHA256SUMS`), called as `swap_exact_in(user, token_in, amount_in,
-token_out, min_out, routes, partner) -> i128` with `user` = the vault, `amount_in`
-= `amount`, `min_out` = `minimum` and no partner. `Swap` is `{ token_in, token_out,
-amount, minimum, routes }`; `Route { amount_in, hops }` and the five `Hop` variants
-(`Soroswap`, `Aqua`, `Sushi`, `Phoenix`, `Comet`) mirror v3's types exactly, so any
-v3 route decodes. v3 takes its `protocol_bps` fee in `token_in` from `amount`; the
-route amounts carry the rest.
+Upgrade, lock, migration and `configure` are in section 7, fees and the timelock in section 8 of the
+[revision specification](revision-specification.md).
 
-Before any price read, a swap needs 1–15 routes of 1–4 hops. Every hop must be
-`Hop::Soroswap` (otherwise `Unauthorized`), name configured assets, repeat no token
-within its route (otherwise `Invalid`) and name a pair in `route_contracts`
-(otherwise `Unauthorized`). Route continuity and route sums are left to v3
-(`BadRoute`). The Reflector floor then bounds `minimum`. The vault authorizes one
-call only: `token_in.transfer(vault, router, amount)`. It is **not** an invocation
-API. There is no arbitrary execute, unlimited token allowance, external payout
-recipient, sweep, code upgrade or direct-venue fallback. Afterwards the input must
-have fallen by exactly `amount`, the output risen by at least `minimum` and every
-intermediate balance be unchanged, so pre-existing holdings cannot subsidize a route.
-v3 and vault error codes 1–12 overlap; identify a failure by its contract. Of the
-Soroswap code v3 meets on mainnet, the router, factory and pair are pinned in
-`SHA256SUMS`, and the native tests and local smoke use those binaries. On testnet,
-`Config.router` is an Etesia-deployed copy of the same v3 code (`CBE32GUT…V5TH`,
-same SHA-256), listed with the other code identities in the
-[testnet manifest](../deploy/testnet/pre-2026-12-16-reset.json).
+### Types
 
-Blend request IDs are 0 supply, 1 withdraw, 2 collateral supply, 3 collateral
-release, 4 borrow and 5 repay. Exact pre/post positions and underlying transfers
-are checked. Repayment requests themselves are capped at accrued debt because
-the pinned implementation transfers the request amount before refunding excess.
-Supply rounds down, debt up at the 12-decimal reserve-rate scalar. Rewards use
-the pinned emission-index units; zero atomic units is the materiality threshold.
-A positive unclaimed entitlement blocks priced flows until realized. Held rewards
-are valued once through the same pricing boundary.
+`Config` has 22 fields. Its bounds are in [revision specification](revision-specification.md), section 4.2.
 
-`pause()` is guardian-only. `announce(Change)` is admin-only, with one pending
-change. `cancel(hash)` is guardian-only. `apply_change(hash)` is permissionless
-after 34,560 ledgers, and new role holders must authenticate acceptance. Changes
-are limited to bounded fee terms, roles and resume. Resume requires healthy NAV;
-fee changes settle old terms first. Assets, dependency identities, risk limits,
-borrowing mode and code are immutable; changes require a reviewed new deployment.
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `assets` | `Vec<Asset>` | The configured assets, ascending by address |
+| `usdc` | `Address` | The settlement asset |
+| `oracle` | `Address` | The pricing provider |
+| `router` | `Address` | The Soroswap Aggregator v3 that every swap calls |
+| `route_contracts` | `Vec<Address>` | Soroswap, SushiSwap V3 and Comet pools a hop may name |
+| `aqua_pools` | `Vec<(Vec<Address>, BytesN<32>)>` | Aquarius (token list, pool hash) pairs a step may name |
+| `pool` | `Option<Address>` | The Blend pool |
+| `pool_assets` | `Vec<Address>` | Assets the vault may hold at the pool |
+| `admin`, `executor`, `guardian` | `Address` | Role holders |
+| `fees` | `Fees` | Fee terms |
+| `borrowing` | `bool` | Collateral, release and borrow allowed |
+| `max_price_age` | `u64` | Oldest usable mark, in seconds |
+| `max_slippage_bps` | `u32` | Swap loss against the marks |
+| `max_leg_bps` | `u32` | Largest leg, share of equity |
+| `max_turnover_bps`, `max_loss_bps` | `u32` | Turnover and loss per window, share of equity |
+| `cooldown` | `u32` | Ledgers between two `execute` calls |
+| `max_debt_bps` | `u32` | Debt bound, share of equity |
+| `min_health_bps`, `max_health_bps` | `u32` | Health floor; health ceiling of a plan that posts collateral |
 
-The executor can choose targets within hard limits; the contract does not prove
-that it honestly ran the quant model. This trust remains explicit.
+| Type | Shape |
+| --- | --- |
+| `Asset` | `{ address: Address, decimals: u32, kind: AssetKind }` |
+| `AssetKind` | `Settlement`, `Xlm`, `Risk`, `Reserve`, `Reward` |
+| `Fees` | `{ management_bps: u32, performance_bps: u32, recipient: Address }` |
+| `State` | `{ supply: i128, high_water: i128, last_fee: u64, management_dust: i128, performance_dust: i128, nonce: u64, version: u32, paused: bool, last_execution: u32, window_ledger: u32, window_equity: i128, turnover: i128, loss: i128 }` |
+| `Holding` | `{ asset: Address, spot: i128, supply: i128, collateral: i128, debt: i128 }`, in the asset's units |
+| `Target` | `{ network: BytesN<32>, vault: Address, epoch: u64, expiry: u64, model: BytesN<32>, dataset: BytesN<32>, holdings: BytesN<32>, assets: Vec<Address>, weights: Vec<i32>, yield_bps: u32, equity: i128, supply: i128 }` |
+| `Plan` | `{ target: BytesN<32>, epoch: u64, nonce: u64, deadline: u64, version: u32, actions: Vec<Action> }` |
+| `Action` | `Swap(Swap)`, `Supply(Address, i128)`, `Withdraw(Address, i128)`, `Collateral(Address, i128)`, `Release(Address, i128)`, `Borrow(Address, i128)`, `Repay(Address, i128)` |
+| `Swap` | `{ token_in: Address, token_out: Address, amount: i128, minimum: i128, routes: Vec<Route> }` |
+| `Route` | `{ amount_in: i128, hops: Vec<Hop> }` |
+| `Hop` | `Soroswap(SoroswapHop)`, `Aqua(AquaHop)`, `Sushi(SushiHop)`, `Phoenix(PhoenixHop)`, `Comet(CometHop)` |
+| `SoroswapHop` | `{ pair: Address, token_in: Address, token_out: Address }` |
+| `AquaHop` | `{ steps: Vec<(Vec<Address>, BytesN<32>, Address)>, token_in: Address }`; a step is (token list, pool hash, output token) |
+| `SushiHop` | `{ pool: Address, token_in: Address, token_out: Address, zero_for_one: bool }` |
+| `PhoenixHop`, `CometHop` | `{ pool: Address, token_in: Address, token_out: Address }` |
+| `Change` | `Fees(Fees)`, `Role(Role, Address)`, `Resume`; `Role` is `Admin`, `Executor` or `Guardian` |
+| `Pending` | `{ hash: BytesN<32>, earliest: u32, change: Change }`; `earliest` is a ledger |
+| `Mark` | `{ price: i128, timestamp: u64 }` |
+
+A target's hash is the SHA-256 of the XDR of `(Symbol("target_v2"), Target)`; `fixtures/d7-target-v2.json` holds the
+shared vectors ([revision specification](revision-specification.md), section 6). The vault passes `Route` and `Hop` to
+the aggregator as they are; which hops it accepts is in section 11.
+
+### Errors
+
+`Error`, codes 1 to 22. Causes in detail: [revision specification](revision-specification.md), section 5.2.
+
+| Code | Name | In short |
+| --- | --- | --- |
+| 1 | `Invalid` | An argument, a `Config` or a pool state the call refuses |
+| 2 | `Overflow` | Arithmetic overflow |
+| 3 | `Unauthorized` | A missing or spent allowance; a hop venue that is not allowed |
+| 4 | `InsufficientBalance` | Share balance below the amount |
+| 5 | `Expired` | A deadline or the target's expiry has passed |
+| 6 | `Paused` | The vault is paused; an adding leg in `unwind` |
+| 7 | `Pricing` | A mark, or the pool oracle's price while debt is open, is unusable |
+| 8 | `Insolvent` | Equity is not positive |
+| 9 | `Liquidity` | An exit that cannot be paid or would breach the debt or health bound |
+| 10 | `ExternalClaim` | A pool position outside `pool_assets`; `redeem_in_kind` with a pool position |
+| 11 | `CatchUp` | More than a year since the last fee settlement |
+| 12 | `Reentrant` | A call into the vault during one of its calls |
+| 13 | `SeedLocked` | A move of the seed shares, or the vault as share receiver |
+| 14 | `Slippage` | A flow's or a swap's bound is not met |
+| 15 | `Target` | No target, a target the rules refuse, or a plan that does not match or approach it |
+| 16 | `Replay` | Wrong nonce or configuration version; a target epoch not above the stored one |
+| 17 | `Limit` | A risk, window, count or recovery limit |
+| 18 | `Timelock` | No such pending change, one already pending, or too early |
+| 19 | `BorrowingDisabled` | A collateral, release or borrow, or the health read, with `borrowing` off |
+| 20 | `Rewards` | `claim_rewards` without a Reward asset, or a claim that does not add up |
+| 21 | `Locked` | After `lock` |
+| 22 | `Schema` | In a migration window; `migrate` on a newer stored schema |
+
+### Events
+
+The vault has 24 publish sites for 23 event names. Custom events carry the topics `(name, version)`.
+
+| Event | Topics | Data |
+| --- | --- | --- |
+| `deposit` | `(deposit, operator, from, receiver)` | Map `{ assets, shares }` |
+| `withdraw` | `(withdraw, operator, receiver, owner)` | Map `{ assets, shares }` |
+| `mint` | `(mint, vault, to)` | Shares, `i128` |
+| `transfer` | `(transfer, from, to)` | Shares, `i128` |
+| `burn` | `(burn, from)` | Shares, `i128` |
+| `approve` | `(approve, from, spender)` | `(amount, expiration_ledger)` |
+| `init` | `(init, 2)` | `(Config, seed assets, seed shares)` |
+| `fees` | `(fees, 1)` | `(management shares, performance shares, start, end, high-water mark, Fees)` |
+| `waiver` | `(waiver, 1)` | `(owner, shares, supply, high-water mark)` |
+| `basket` | `(basket, 1)` | `(owner, receiver, shares, amounts paid)` |
+| `target` | `(target, 2)` | `(hash, Target)` |
+| `plan` | `(plan, 1)` | `(nonce, target hash, equity before, equity after, turnover)` |
+| `unwind` | `(unwind, 1)` | `(nonce, equity before, equity after)` |
+| `position` (two sites) | `(position, 1)` | `(request type, asset, amount, positions before, positions after)` |
+| `rewards` | `(rewards, 1)` | `(reward asset, amount)` |
+| `pause` | `(pause, 1)` | `true` |
+| `announce` | `(announce, 1)` | `Pending` |
+| `cancel` | `(cancel, 1)` | Hash |
+| `config` | `(config, 1)` | `(State.version after the call, Pending)` |
+| `configure` | `(configure, 2)` | `(State.version after the call, Config)` |
+| `upgrade` | `(upgrade, 1)` | New WASM hash |
+| `lock` | `(lock, 1)` | `true` |
+| `migrate` | `(migrate, 1)` | `(schema before, schema after)` |
+
+A pool request publishes `position`; a Repay that deletes an open liquidation auction publishes a second one, for
+request 9, before it ([revision specification](revision-specification.md), sections 5.1 and 10.3).
+
+### Contracts the vault calls
+
+- **Pricing provider** (`Config.oracle`): `mark(asset: Address) -> Mark`.
+- **Tokens**: `balance`, `transfer`, and `decimals` when a `Config` is checked.
+- **Soroswap Aggregator v3** (`Config.router`): `swap_exact_in(user: Address, token_in: Address, amount_in: i128,
+  token_out: Address, min_out: i128, routes: Vec<Route>, partner: Option<Partner>) -> i128`, with `user` the vault,
+  `amount_in` the swap's `amount`, `min_out` its `minimum` and no partner (`Partner` is `{ bps: u32, id: Symbol }`).
+  The vault authorizes one sub-call only: `token_in.transfer(vault, router, amount)`. The aggregator is named by
+  address, not by code hash; the test fixtures pin its mainnet code in `fixtures/wasm/SHA256SUMS`.
+- **Blend pool** (`Config.pool`), wire types from the Blend v2 source at commit `ba22b487` (`blend.rs`):
+  `get_config() -> PoolConfig`, `get_reserve(asset: Address) -> Reserve`, `get_positions(address: Address) -> Positions`,
+  `submit(from: Address, spender: Address, to: Address, requests: Vec<Request>) -> Positions`,
+  `claim(from: Address, reserve_token_ids: Vec<u32>, to: Address) -> i128`, and
+  `get_auction(auction_type: u32, user: Address)`, of which only success is read. The client also declares
+  `get_reserve_list`, which the vault does not call. `Request` is `{ request_type: u32, address: Address,
+  amount: i128 }`; the vault sends types 0 supply, 1 withdraw, 2 collateral, 3 release, 4 borrow, 5 repay and
+  9 delete liquidation auction. `Positions` is `{ liabilities, collateral, supply }`, each `Map<u32, i128>` by reserve
+  index. `PoolConfig` is `{ oracle, min_collateral, bstop_rate, status, max_positions }`; `Reserve` is
+  `{ asset, config: ReserveConfig, data: ReserveData, scalar }`.
+- **The pool's oracle** (`PoolConfig.oracle`), for health while debt is open:
+  `lastprice(asset: OracleAsset) -> Option<PriceData>`, with `OracleAsset` `Stellar(Address)` or `Other(Symbol)` and
+  `PriceData` `{ price: i128, timestamp: u64 }`.
+
+## Pricing provider
+
+The provider has 11 entry points. `config`, `config_hash`, `diagnose`, `mark` and `lock` return `Schema` in a
+migration window; `upgrade`, `migrate`, `locked`, `schema_version` and `authority` answer in it. Its rules are in
+[revision specification](revision-specification.md), section 7.6.
+
+| Signature | Caller |
+| --- | --- |
+| `__constructor(c: Config, authority: Address) -> Result<(), Error>` | Deployer; no authorization |
+| `config() -> Result<Config, Error>`, `config_hash() -> Result<BytesN<32>, Error>` | Public |
+| `diagnose(asset: Address) -> Result<Diagnostic, Error>`, `mark(asset: Address) -> Result<Mark, Error>` | Public |
+| `upgrade(new_wasm_hash: BytesN<32>) -> Result<(), Error>`, `migrate(c: Config) -> Result<(), Error>`, `lock() -> Result<(), Error>` | Pricing authority |
+| `locked() -> bool`, `schema_version() -> u32`, `authority() -> Address` | Public |
+
+| Type | Shape |
+| --- | --- |
+| `Config` | `{ usdc: Address, sources: Vec<Source> }` |
+| `Source` | `{ asset: Address, numerator: Feed, denominator: Vec<Feed> }`; zero or one denominator |
+| `Feed` | `{ contract: Address, asset: FeedAsset, base: FeedAsset, decimals: u32, resolution: u32, max_age: u64 }` |
+| `FeedAsset` | `Stellar(Address)` or `Other(Symbol)` |
+| `Mark` | `{ price: i128, timestamp: u64 }`; the price has twelve decimals, the timestamp is the oldest feed's |
+| `Diagnostic` | `{ source: Source, numerator: Vec<PriceData>, denominator: Vec<PriceData>, mark: Mark, error: u32 }`; `error` 0 means ready |
+| `PriceData` | `{ price: i128, timestamp: u64 }` |
+
+It calls each feed's Reflector contract: `base()`, `decimals()` and `resolution()` when a `Config` is checked, and
+`lastprice(asset: FeedAsset) -> Option<PriceData>` for a mark.
+
+| Code | Name | In short |
+| --- | --- | --- |
+| 1 | `Config` | A `Config` the checks refuse; a `migrate` that changes `usdc` |
+| 2 | `Unknown` | No source for the asset |
+| 3 | `Invocation` | A call to a feed failed |
+| 4 | `Identity` | A feed's base, decimals or resolution differ; construction and migration only |
+| 5 | `Missing` | The feed has no price |
+| 6 | `Invalid` | A price that is not positive |
+| 7 | `Future` | A feed time in the future |
+| 8 | `Stale` | A feed price older than its `max_age` |
+| 9 | `Overflow` | The mark does not fit |
+| 10 | `Locked` | After `lock` |
+| 11 | `Schema` | In a migration window; `migrate` on a newer stored schema |
+
+Events, topics `(name, 1)`: `upgrade` (new WASM hash), `lock` (`true`), `migrate` (`(schema before, schema after)`).
 
 ## DeFindex adapter
 
-The adapter implements the actual vendored `DeFindexStrategyTrait` and
-`StrategyError`, including `harvest(from, Option<Bytes>)`. Constructor arguments
-are the underlying asset and `Vec<Val>[vault, parent]`. Binding is immutable.
-`deposit(amount, from)` and `withdraw(amount, from, to)` authenticate that parent;
-`balance(from)` returns its USDC economic claim after pending Etesia fees, never
-raw shares. Withdraw burns rounded-up shares and verifies exact USDC receipt at
-the parent-authorized recipient (upstream can send directly to its depositor).
-`harvest` accepts only `None` and settles Etesia fees; it has no trading authority.
+The adapter implements the DeFindex strategy trait for one DeFindex vault, its parent, over one Etesia vault. It has
+10 entry points. Its rules are in [revision specification](revision-specification.md), section 12.
 
-A shortage returns the upstream strategy error and rolls back the parent's burn.
-Anyone can use the vault's bounded public unwind and retry. The adapter cannot
-return a basket. DeFindex's separate vault/protocol fee layer is demonstrated by
-the pinned upstream WASM harness.
-
-## Event schema v1
-
-Standard token events use `soroban-token-sdk`. Standard deposit topics are
-`[deposit, operator, from, receiver]`; withdraw topics are
-`[withdraw, operator, receiver, owner]`; data maps contain `assets` and `shares`.
-Custom events have topics `[name, 1u32]` and these ordered payloads:
-
-| Name | Payload |
+| Signature | Caller |
 | --- | --- |
-| `init` | config, funded seed assets, locked shares |
-| `fees` | management shares, performance shares, start/end timestamps, resulting HWM, fee terms |
-| `waiver` | owner, exiting shares, pre-exit supply, retained HWM; deliberately no USDC amount |
-| `basket` | owner, receiver, burned shares, ordered asset payouts |
-| `target` | canonical hash, full target |
-| `plan` | consumed nonce, target hash, pre/post NAV, turnover |
-| `unwind` | consumed nonce, pre/post NAV |
-| `position` | request type, asset, requested amount, pre/post raw Blend positions |
-| `rewards` | reward asset, actual claimed atoms |
-| `pause` | true |
-| `announce` / `cancel` | full pending change / hash |
-| `config` | incremented version, executed pending change |
+| `__constructor(asset: Address, init_args: Vec<Val>)`; `init_args` is `[vault]` | Deployer; no authorization |
+| `asset() -> Result<Address, StrategyError>` | Public |
+| `balance(from: Address) -> Result<i128, StrategyError>` | Public; `from` must be the parent |
+| `deposit(amount: i128, from: Address) -> Result<i128, StrategyError>` | The parent |
+| `withdraw(amount: i128, from: Address, to: Address) -> Result<i128, StrategyError>` | The parent |
+| `harvest(from: Address, data: Option<Bytes>) -> Result<(), StrategyError>` | The Etesia vault's executor |
+| `bind(parent: Address) -> Result<(), StrategyError>` | The Etesia vault's admin (its `authority()`) |
+| `upgrade(new_wasm_hash: BytesN<32>) -> Result<(), StrategyError>` | The Etesia vault's admin (its `authority()`) |
+| `vault() -> Address`, `parent() -> Result<Address, StrategyError>` | Public |
 
-Price/position views and public manifests supplement event indexing; interest
-between transactions is read from accrued reserves, separately from cash flows,
-share dilution, paper returns and externally paid network costs.
+It calls eight functions of the Etesia vault: `query_asset`, `balance`, `convert_to_assets`, `deposit`, `withdraw`,
+`executor`, `authority` and `locked`.
 
-## D3 pricing amendment
+`StrategyError` mirrors the DeFindex codes; the adapter returns these six and no other:
 
-The [immutable D3 provider](pricing.md) returns `Mark { price, timestamp }`:
-the Reflector mark and its oldest feed-leg time. The vault rejects only oracle
-failure, a nonpositive price, a future timestamp or age above `max_price_age`;
-D2's `reference`/`ready` fields and `max_divergence_bps` check are removed. Fee/share/NAV
-rounding, independent execution-loss bounds and qualified price-free exits are
-unchanged. Fresh vaults bind the provider at construction; existing vaults cannot
-switch oracle identity. [Local integration and acceptance](d3-acceptance.md).
+| Code | Name | In short |
+| --- | --- | --- |
+| 401 | `NotInitialized` | Before `bind` |
+| 411 | `InvalidArgument` | `harvest` with `data` present |
+| 412 | `InsufficientBalance` | The Etesia vault's `withdraw` failed with a contract error |
+| 417 | `OnlyPositiveAmountAllowed` | `deposit` or `withdraw` of zero or less |
+| 418 | `NotAuthorized` | Wrong `from`, a re-entry, a second `bind`, `upgrade` after the vault's lock, or `to` the adapter or the vault |
+| 422 | `ExternalError` | The receiver did not get exactly the amount |
+
+Events, topics `(String "Etesia", Symbol)`:
+
+| Event | Data |
+| --- | --- |
+| `deposit` | `DepositEvent { amount: i128, from: Address }` |
+| `withdraw` | `WithdrawEvent { amount: i128, from: Address }` |
+| `harvest` | `HarvestEvent { amount: i128, from: Address, price_per_share: i128 }`; `amount` is 0 |
+| `bind` | The parent's address |
+| `upgrade` | New WASM hash |
+
+The three event structs are those of the vendored DeFindex strategy core,
+`vendor/defindex/strategies/core/src/event.rs`.

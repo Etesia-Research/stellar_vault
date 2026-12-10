@@ -73,8 +73,8 @@ All ids, roles, limits and code hashes are in the [deployment manifest](deploy/t
 Both vaults run WASM `ac188cbf790c3fa3a4112fb4f2abe0dfd587303936e2c132f2df9eb062d41b47`, and the pricing provider runs `3070b68c3ec31a8f200646c42a3305d92ff42ed83785d234572457c03733201c`.
 Building commit [`5807b85`](https://github.com/Etesia-Research/stellar_vault/tree/5807b8535ed26224e7e6155ac65a6e4581d81752) with `stellar contract build --locked --optimize` (Stellar CLI 28.1.0, Rust 1.99.1) reproduces both byte for byte.
 
-`master` adds one rule after that commit, the yield-limit tolerance ([`7e4934c`](https://github.com/Etesia-Research/stellar_vault/commit/7e4934c7dc8d2755a9c603247c4d3bbb08779e06), described in the [mainnet readiness checklist](docs/tranche-2/d6-05-mainnet-readiness-checklist.md#platform)).
-Release [v0.1.0](https://github.com/Etesia-Research/stellar_vault/releases/tag/v0.1.0) is built from `master`.
+`master` adds after that commit the yield-limit tolerance ([`7e4934c`](https://github.com/Etesia-Research/stellar_vault/commit/7e4934c7dc8d2755a9c603247c4d3bbb08779e06), described in the [mainnet readiness checklist](docs/tranche-2/d6-05-mainnet-readiness-checklist.md#platform)), then the upgradable revision of the vault, pricing and adapter contracts.
+Release [v0.2.0-rc.2](https://github.com/Etesia-Research/stellar_vault/releases/tag/v0.2.0-rc.2) is built from commit `7ad4226` of `master`.
 
 ## Asset universe
 
