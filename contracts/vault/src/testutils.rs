@@ -25,6 +25,13 @@ impl OracleFixture {
         let OracleAsset::Stellar(a) = asset else {
             return None;
         };
+        // Set only by `Fixture::no_lastprice`: the oracle has no price for `a`.
+        if e.storage()
+            .instance()
+            .has(&(symbol_short!("nolast"), a.clone()))
+        {
+            return None;
+        }
         let m = Self::mark(e, a);
         Some(PriceData {
             price: m.price,
@@ -742,6 +749,14 @@ impl Fixture {
         e.cost_estimate().budget().reset_unlimited();
         Self::build(e, true, true, router_venue, None, true)
     }
+    /// Test code. `Fixture::blend` around the swap venue `venue`, as `with_venue` takes it, on `e` as given (its
+    /// budget is not reset here).
+    pub fn blend_with_venue(
+        e: Env,
+        venue: impl FnOnce(&Env, &Address, &[Address]) -> (Address, Vec<Address>),
+    ) -> Self {
+        Self::build(e, true, true, venue, None, true)
+    }
     /// The fixture of `new` around a vault registered from a WASM build instead of the native code.
     pub fn from_wasm(wasm: &[u8], pool: bool, borrowing: bool) -> Self {
         let e = Env::default();
@@ -964,6 +979,15 @@ impl Fixture {
                     },
                 },
             )
+        });
+    }
+    /// Test code: `OracleFixture::lastprice` answers `None` for `asset` from now on; `mark` is unchanged.
+    pub fn no_lastprice(&self, asset: &Address) {
+        self.e.as_contract(&self.oracle, || {
+            self.e
+                .storage()
+                .instance()
+                .set(&(symbol_short!("nolast"), asset.clone()), &true)
         });
     }
     pub fn advance(&self, seconds: u64, ledgers: u32) {

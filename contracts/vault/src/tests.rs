@@ -655,6 +655,74 @@ fn reject_expired_changed_or_unbounded_plans_before_custody_changes() {
     f.auth(&f.executor, "execute", (p.clone(),).into_val(&f.e));
     assert_eq!(c.try_execute(&p), Err(Ok(Error::Target.into())));
 }
+/// The cooldown check of `execute` (handoff-28, stage 1, section 4): with `last_execution` = L > 0, a `cooldown` whose
+/// sum with L does not fit in 32 bits is refused with `Limit`, as one that does fit and has not elapsed is, and back at
+/// 1 the same plan shape executes. Each `configure`, `publish_target` and `execute` with its caller's exact
+/// authorization.
+fn cooldown_overflow(f: Fixture) {
+    let c = f.client();
+    let execute = |epoch: u64, output: &soroban_sdk::Address| {
+        let mut t = f.target(0);
+        t.epoch = epoch;
+        f.auth(&f.executor, "publish_target", (t.clone(),).into_val(&f.e));
+        let s = c.state();
+        let p = Plan {
+            target: c.publish_target(&t),
+            epoch,
+            nonce: s.nonce,
+            version: s.version,
+            deadline: t.expiry,
+            actions: vec![
+                &f.e,
+                Action::Swap(f.swap(&f.usdc, output, SEED_ASSETS / 40)),
+            ],
+        };
+        let args: soroban_sdk::Vec<soroban_sdk::Val> = (p.clone(),).into_val(&f.e);
+        f.auth(&f.executor, "execute", args.clone());
+        let r = c.try_execute(&p).map(|_| ()).map_err(|err| err.unwrap());
+        if r.is_ok() {
+            assert_eq!(f.e.auths(), f.authorized(&f.executor, "execute", args));
+        }
+        r
+    };
+    execute(1, &f.xlm).unwrap();
+    let last = c.state().last_execution;
+    assert!(last > 0);
+    f.advance(5, 1);
+    for (epoch, cooldown, expected) in [
+        // The largest cooldown whose sum fits: not elapsed.
+        (2, u32::MAX - last, Err(Error::Limit.into())),
+        // The sum is 2^32: a host error before the `checked_add`.
+        (3, u32::MAX - last + 1, Err(Error::Limit.into())),
+        (4, u32::MAX, Err(Error::Limit.into())),
+        (5, 1, Ok(())),
+    ] {
+        let mut config = c.config();
+        config.cooldown = cooldown;
+        f.auth(&f.admin, "configure", (config.clone(),).into_val(&f.e));
+        c.configure(&config);
+        let state = c.state();
+        let cash = c.liquid_assets();
+        assert_eq!(execute(epoch, &f.reserve), expected, "cooldown {cooldown}");
+        if expected.is_err() {
+            assert_eq!(c.state(), state);
+            assert_eq!(c.liquid_assets(), cash);
+        }
+    }
+    assert_eq!(c.state().nonce, 2);
+}
+#[test]
+fn a_cooldown_whose_sum_with_the_last_execution_overflows_is_limit() {
+    cooldown_overflow(Fixture::new(false, false));
+}
+#[test]
+fn a_cooldown_whose_sum_with_the_last_execution_overflows_is_limit_in_the_release_wasm() {
+    cooldown_overflow(Fixture::from_wasm(
+        crate::testutils::VAULT_WASM,
+        false,
+        false,
+    ));
+}
 #[test]
 fn price_validity_insolvency_and_liquidity_views() {
     let f = Fixture::new(false, false);

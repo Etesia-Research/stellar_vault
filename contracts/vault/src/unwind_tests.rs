@@ -60,10 +60,34 @@ fn fill(f: &Fixture, output: Option<i128>) {
 }
 /// `actions` as one plan through `execute`, after the executor publishes a target of a fresh epoch with `yield_bps`;
 /// each call with the executor's exact authorization, checked on success. One ledger then passes, for the cooldown.
-fn execute(f: &Fixture, actions: Vec<Action>, yield_bps: u32) -> Result<(), soroban_sdk::Error> {
+pub(super) fn execute(
+    f: &Fixture,
+    actions: Vec<Action>,
+    yield_bps: u32,
+) -> Result<(), soroban_sdk::Error> {
+    submit(f, f.target(yield_bps), actions)
+}
+/// `execute` against a target of `weights` by asset kind (0 for a kind not named), without yield supply.
+pub(super) fn execute_at(
+    f: &Fixture,
+    weights: &[(AssetKind, i32)],
+    actions: Vec<Action>,
+) -> Result<(), soroban_sdk::Error> {
+    let mut t = f.target(0);
+    t.weights = Vec::from_iter(
+        &f.e,
+        f.client().config().assets.iter().map(|a| {
+            weights
+                .iter()
+                .find(|(k, _)| *k == a.kind)
+                .map_or(0, |(_, w)| *w)
+        }),
+    );
+    submit(f, t, actions)
+}
+fn submit(f: &Fixture, mut t: Target, actions: Vec<Action>) -> Result<(), soroban_sdk::Error> {
     let c = f.client();
     let s = c.state();
-    let mut t = f.target(yield_bps);
     t.epoch = match c.try_target() {
         Ok(Ok(old)) => old.epoch + 1,
         _ => 1,
@@ -88,7 +112,7 @@ fn execute(f: &Fixture, actions: Vec<Action>, yield_bps: u32) -> Result<(), soro
     r
 }
 /// The executor's call of `name` with its exact authorization, checked on success.
-fn executor(f: &Fixture, name: &str, args: Vec<Val>) -> Result<(), soroban_sdk::Error> {
+pub(super) fn executor(f: &Fixture, name: &str, args: Vec<Val>) -> Result<(), soroban_sdk::Error> {
     f.auth(&f.executor, name, args.clone());
     let r = call(f, name, args.clone());
     if r.is_ok() {
@@ -96,7 +120,11 @@ fn executor(f: &Fixture, name: &str, args: Vec<Val>) -> Result<(), soroban_sdk::
     }
     r
 }
-fn unwind(f: &Fixture, actions: &Vec<Action>, deadline: u64) -> Result<(), soroban_sdk::Error> {
+pub(super) fn unwind(
+    f: &Fixture,
+    actions: &Vec<Action>,
+    deadline: u64,
+) -> Result<(), soroban_sdk::Error> {
     let nonce = f.client().state().nonce;
     executor(
         f,
@@ -179,6 +207,31 @@ fn health(f: &Fixture) -> (i128, i128) {
 }
 fn has_auction(f: &Fixture) -> bool {
     blend(f).try_get_auction(&0, &f.vault).is_ok()
+}
+/// The pool's own errors in the last top-level call: the `Error(Contract, code)` topics of the host's diagnostic events
+/// from the pool's frames. A vault that maps the pool's refusal to `Liquidity` returns only that; this shows which
+/// refusal it was.
+fn pool_errors(f: &Fixture) -> std::vec::Vec<u32> {
+    use soroban_sdk::xdr::{ScAddress, ScError};
+    let ScVal::Address(ScAddress::Contract(id)) =
+        ScVal::try_from_val(&f.e, &f.pool.to_val()).unwrap()
+    else {
+        panic!("not a contract address");
+    };
+    let mut out = std::vec::Vec::new();
+    for h in f.e.host().get_diagnostic_events().unwrap().0.iter() {
+        let ContractEventBody::V0(body) = &h.event.body;
+        if h.event.contract_id.as_ref() == Some(&id) {
+            for t in body.topics.iter() {
+                if let ScVal::Error(ScError::Contract(code)) = t {
+                    if !out.contains(code) {
+                        out.push(*code);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The vault on the pinned pool with equity 10,000 USDC (the seed and 9,000 of the user's), and the turnover and loss
@@ -386,7 +439,7 @@ fn an_exempt_unwind_keeps_the_nonce_deadline_leg_bound_slippage_bound_executor_a
 }
 
 #[test]
-fn a_compromised_executor_loses_at_most_the_slippage_bound_per_exempt_close_until_the_window_stops_the_reopen(
+fn a_compromised_executor_loses_at_most_the_slippage_bound_per_exempt_close_until_each_of_two_windows_stops_the_reopen(
 ) {
     let f = Fixture::blend();
     let c = f.client();
@@ -423,49 +476,73 @@ fn a_compromised_executor_loses_at_most_the_slippage_bound_per_exempt_close_unti
             Action::Repay(f.xlm.clone(), debt),
         ]
     };
-    let mut closes = 0;
-    loop {
-        let state = c.state();
-        // A fill one unit worse, and a minimum one unit below the bound, revert.
-        fill(&f, Some(worst - 1));
-        assert_eq!(
-            unwind(&f, &buy_back(worst), u64::MAX),
-            Err(Error::Slippage.into())
-        );
-        fill(&f, Some(worst));
-        assert_eq!(
-            unwind(&f, &buy_back(worst - 1), u64::MAX),
-            Err(Error::Slippage.into())
-        );
-        assert_eq!(c.state(), state);
-        let before = c.total_assets();
-        unwind(&f, &buy_back(worst), u64::MAX).unwrap();
-        closes += 1;
-        let lost = before - c.total_assets();
-        // The equity lost is at most `max_slippage_bps` of the USDC paid, plus one unit of rounding; measured on the
-        // value bought back (the XLM at the mark), the same loss is slippage / (1 - slippage) of it, here above 1%.
-        assert!(lost <= paid * slippage / BPS + 1);
-        assert_eq!(lost, paid - worst);
-        assert!(lost * BPS > worst * slippage);
-        let s = c.state();
-        assert_eq!((s.turnover, s.loss), (state.turnover, state.loss));
-        assert!(c.holdings().iter().all(|h| h.debt == 0));
-        f.advance(0, 1);
-        fill(&f, None);
-        // The re-open is counted, and refused once the window cannot take its turnover.
-        let state = c.state();
-        match execute(&f, reopen(false), 0) {
-            Ok(()) => assert_eq!(c.state().turnover, state.turnover + 2_971 * U),
-            Err(err) => {
-                assert_eq!(err, Error::Limit.into());
-                assert_eq!(c.state(), state);
-                break;
+    let mut closes = std::vec::Vec::new();
+    for window in 0..2 {
+        if window == 1 {
+            // Each close pays 1,500 USDC from spot and the re-opens sell into the Reserve asset, so spot falls by 1,501
+            // a cycle: 3,998 is left, which runs out (the token's `BalanceError`) before the second window does. A user
+            // deposits 1,000 USDC. The next window: the re-open is counted again from zero, and the loop resumes.
+            assert_eq!(c.liquid_assets(), 3_998 * U);
+            f.deposit(1_000 * U);
+            f.advance(0, 17_280);
+            let equity = c.total_assets();
+            execute(&f, reopen(false), 0).unwrap();
+            let s = c.state();
+            assert_eq!(
+                (s.window_equity, s.turnover, s.loss),
+                (equity, 2_971 * U, 0)
+            );
+        }
+        let mut n = 0;
+        loop {
+            let state = c.state();
+            // A fill one unit worse, and a minimum one unit below the bound, revert.
+            fill(&f, Some(worst - 1));
+            assert_eq!(
+                unwind(&f, &buy_back(worst), u64::MAX),
+                Err(Error::Slippage.into())
+            );
+            fill(&f, Some(worst));
+            assert_eq!(
+                unwind(&f, &buy_back(worst - 1), u64::MAX),
+                Err(Error::Slippage.into())
+            );
+            assert_eq!(c.state(), state);
+            let before = c.total_assets();
+            unwind(&f, &buy_back(worst), u64::MAX).unwrap();
+            n += 1;
+            let lost = before - c.total_assets();
+            // The equity lost is at most `max_slippage_bps` of the USDC paid, plus one unit of rounding; measured on the
+            // value bought back (the XLM at the mark), the same loss is slippage / (1 - slippage) of it, here above 1%.
+            assert!(lost <= paid * slippage / BPS + 1);
+            assert_eq!(lost, paid - worst);
+            assert!(lost * BPS > worst * slippage);
+            let s = c.state();
+            assert_eq!((s.turnover, s.loss), (state.turnover, state.loss));
+            assert!(c.holdings().iter().all(|h| h.debt == 0));
+            f.advance(0, 1);
+            fill(&f, None);
+            // The re-open is counted, and refused once the window cannot take its turnover.
+            let state = c.state();
+            match execute(&f, reopen(false), 0) {
+                Ok(()) => assert_eq!(c.state().turnover, state.turnover + 2_971 * U),
+                Err(err) => {
+                    assert_eq!(err, Error::Limit.into());
+                    assert_eq!(c.state(), state);
+                    break;
+                }
             }
         }
+        closes.push(n);
+        if window == 0 {
+            assert_eq!(start - c.total_assets(), 30 * U);
+        }
     }
-    // Two closes in the window: 30 USDC, 30 bps of the starting equity, none of it in the loss window.
-    assert_eq!(closes, 2);
-    assert_eq!(start - c.total_assets(), 30 * U);
+    // Two closes in the first window (30 USDC, 30 bps of the starting equity) and three in the second, where the
+    // window starts with the re-open: 75 USDC in all, none of it in the loss window. Across windows only the turnover
+    // window, the debt cycle and the USDC held bound the loss.
+    assert_eq!(closes, [2, 3]);
+    assert_eq!(start + 1_000 * U - c.total_assets(), 75 * U);
     assert_eq!(c.state().loss, 0);
 }
 
@@ -511,24 +588,40 @@ fn under_water() -> Fixture {
 }
 
 #[test]
-fn an_open_auction_blocks_exits_and_pool_legs_and_a_repay_with_request_9_deletes_it() {
+fn an_open_auction_refuses_a_release_health_refuses_a_spot_exit_and_a_repay_with_request_9_deletes_it(
+) {
     let f = under_water();
     let c = f.client();
     let auction = blend(&f).get_auction(&0, &f.vault);
     let spot = c.liquid_assets();
-    // A withdraw that needs a release: the pool refuses the submit (`AuctionInProgress`, pool/src/pool/submit.rs:
-    // 170-177), which the vault maps to `Liquidity`.
+    // A withdraw that needs a release: the auction refuses it. The vault sends the submit, the pool refuses it with
+    // `AuctionInProgress` (pool/src/pool/submit.rs:170-177), and the vault maps that to `Liquidity`.
     assert_eq!(withdraw(&f, spot + 100 * U), Err(Error::Liquidity.into()));
     assert_eq!(
         seen(&f).submits,
         std::vec![requests(&f, &[(3, &f.usdc, 100 * U)])]
     );
-    // A withdraw from spot: no pool request; the health check after the payout refuses it, as the debt bound would
-    // not (debt 2,850 of equity 9,000 left).
+    assert_eq!(pool_errors(&f), [AUCTION_IN_PROGRESS]);
+    // A withdraw from spot: health refuses it, not the auction. No pool request is sent, so the pool refuses nothing;
+    // the vault's health check after the payout (step 4 of design 2.1) finds 3,610 / 3,800 below its floor of 1.25,
+    // and the debt bound would not refuse it (debt 2,850 of equity 9,000 left).
     assert_eq!(withdraw(&f, 100 * U), Err(Error::Liquidity.into()));
     assert!(seen(&f).submits.is_empty());
+    assert!(pool_errors(&f).is_empty());
+    let (collateral, debt) = health(&f);
+    assert!(collateral * BPS < debt * i128::from(c.config().min_health_bps));
     assert!(c.total_assets() - 100 * U > 2 * 2_850 * U);
     assert_eq!(c.max_withdraw(&f.user), 0);
+    // With the price back at 1 and the auction still open, health is 3,610 / 2,000, above the floor: the same withdraw
+    // from spot passes, and the one that needs a release is still refused by the auction. The price then moves back.
+    f.mark(&f.xlm, PRICE_SCALE, true);
+    assert!(has_auction(&f));
+    withdraw(&f, 100 * U).unwrap();
+    assert!(seen(&f).submits.is_empty());
+    let spot = c.liquid_assets();
+    assert_eq!(withdraw(&f, spot + 100 * U), Err(Error::Liquidity.into()));
+    assert_eq!(pool_errors(&f), [AUCTION_IN_PROGRESS]);
+    f.mark(&f.xlm, PRICE_SCALE * 19 / 10, true);
     // An `execute` with a pool leg reverts with the pool's error.
     let leg = vec![
         &f.e,
@@ -577,6 +670,63 @@ fn an_open_auction_blocks_exits_and_pool_legs_and_a_repay_with_request_9_deletes
     assert!(collateral * BPS / debt > 14_240);
     // The vault's exits work again.
     withdraw(&f, 100 * U).unwrap();
+}
+
+/// `under_water` with the price put back at 1 (design-stage-2.md 8.3): the auction opened under water stays open,
+/// and the vault's health is 0.95 x 3,800 / (1,500 / 0.75) = 1.805, above its floor of 1.25. Equity 10,000; spot USDC
+/// 6,199 (10,000 less 3,800 of collateral and 1 into the Reserve asset), below the user's claim of 9,000.
+fn recovered() -> Fixture {
+    let f = under_water();
+    f.mark(&f.xlm, PRICE_SCALE, true);
+    assert!(has_auction(&f));
+    assert_eq!(health(&f), (3_610 * PRICE_SCALE, 2_000 * PRICE_SCALE));
+    let c = f.client();
+    assert_eq!(
+        (c.total_assets(), c.liquid_assets()),
+        (10_000 * U, 6_199 * U)
+    );
+    f
+}
+
+#[test]
+fn max_withdraw_counts_no_release_while_an_auction_stays_open_after_health_recovers() {
+    let f = recovered();
+    let c = f.client();
+    let spot = c.liquid_assets();
+    // Without the auction the debt bound would bind: 10,000 - 1,500 x 10,000 / 5,000 - 1 unit (b_rate is 10^12), above
+    // spot; the health floor would allow a release of (3,610 - 2,500) / 0.95 = 1,168.4 USDC.
+    let debt_bound = 10_000 * U - 1_500 * U * BPS / i128::from(c.config().max_debt_bps) - 1;
+    assert_eq!(debt_bound, 7_000 * U - 1);
+    // With it, no collateral can be released: `max_withdraw` is what spot allows, and the vault read the auction.
+    let max = c.max_withdraw(&f.user);
+    let read = invoked(&f.e, &f.pool)
+        .iter()
+        .any(|(name, _)| name == "get_auction");
+    // The returned amount passes, from spot alone.
+    withdraw(&f, max).unwrap();
+    assert!(seen(&f).submits.is_empty());
+    assert_eq!(max, spot);
+    assert!(read);
+    assert!(has_auction(&f));
+    // One unit more needs a release of one unit, which the pool refuses while the auction is open.
+    let g = recovered();
+    assert_eq!(withdraw(&g, spot + 1), Err(Error::Liquidity.into()));
+    assert_eq!(
+        seen(&g).submits,
+        std::vec![requests(&g, &[(3, &g.usdc, 1)])]
+    );
+    assert_eq!(pool_errors(&g), [AUCTION_IN_PROGRESS]);
+    // Once a third account deletes the auction after 500 ledgers (pool/src/contract.rs:584-590), the release counts
+    // again and the debt bound binds.
+    let block = blend(&g).get_auction(&0, &g.vault).block;
+    g.e.ledger().set_sequence_number(block + 500);
+    blend(&g).del_auction(&0, &g.vault);
+    assert_eq!(g.client().max_withdraw(&g.user), debt_bound);
+    withdraw(&g, debt_bound).unwrap();
+    assert_eq!(
+        seen(&g).submits,
+        std::vec![requests(&g, &[(3, &g.usdc, debt_bound - spot)])]
+    );
 }
 
 #[test]
@@ -985,4 +1135,104 @@ fn a_buy_back_with_no_debt_repaid_is_limit_even_of_one_unit() {
     assert_eq!(pool(&f).get_positions(&f.vault), positions);
     // The Release alone passes.
     unwind(&f, &vec![&f.e, release], u64::MAX).unwrap();
+}
+
+#[test]
+fn an_exempt_buy_back_paid_with_the_reserve_asset_passes_with_the_window_used_up() {
+    let f = used_up(0);
+    let c = f.client();
+    // The Reserve asset held (the XLM and USDC sold into it) pays the buy-back of 1,200 XLM at the mark, at most 1%
+    // short. Its output is XLM, not USDC: with a Repay and a Release, every leg is exempt.
+    let reserve = || TokenClient::new(&f.e, &f.reserve).balance(&f.vault);
+    let (usdc, held) = (c.liquid_assets(), reserve());
+    assert!(held >= 1_200 * U);
+    let plan = vec![
+        &f.e,
+        swap(&f, &f.reserve, &f.xlm, 1_200 * U, 1_188 * U),
+        Action::Repay(f.xlm.clone(), 1_200 * U),
+        Action::Release(f.usdc.clone(), 1_500 * U),
+    ];
+    let before = c.state();
+    unwind(&f, &plan, u64::MAX).unwrap();
+    assert_eq!(
+        c.state(),
+        State {
+            nonce: before.nonce + 1,
+            last_execution: f.e.ledger().sequence(),
+            ..before
+        }
+    );
+    // The buy-back took Reserve and no USDC; the USDC rose by the Release alone.
+    assert_eq!(reserve(), held - 1_200 * U);
+    assert_eq!(c.liquid_assets(), usdc + 1_500 * U);
+    assert_eq!(raw_debt(&f), 1_200 * U);
+    assert_eq!(xlm_held(&f), 0);
+}
+
+#[test]
+fn a_repay_through_execute_carries_request_9_and_deletes_the_auction() {
+    let f = under_water();
+    let c = f.client();
+    // 380 of the 500 XLM held repaid: 120 XLM stay, worth 228 at 1.9, above 2.5% of equity 9,100 (227.5), the XLM spot
+    // floor of `execute`; health 3,610 / (1,120 x 1.9 / 0.75) = 1.272, above the floor of 1.25. A swap of 1 USDC into
+    // the Reserve asset brings the book nearer the target (the Repay leaves the net XLM unchanged).
+    let before = pool(&f).get_positions(&f.vault);
+    let state = c.state();
+    let plan = vec![
+        &f.e,
+        Action::Repay(f.xlm.clone(), 380 * U),
+        swap(&f, &f.usdc, &f.reserve, U, U * 99 / 100),
+    ];
+    execute(&f, plan, 0).unwrap();
+    let got = seen(&f);
+    assert_eq!(
+        got.submits,
+        std::vec![requests(&f, &[(9, &f.xlm, 0), (5, &f.xlm, 380 * U)])]
+    );
+    assert_eq!(
+        got.positions,
+        std::vec![
+            position(&f, 9, &f.xlm, 0, &before),
+            position(&f, 5, &f.xlm, 380 * U, &before)
+        ]
+    );
+    assert!(!has_auction(&f));
+    assert_eq!(raw_debt(&f), 1_120 * U);
+    let (collateral, debt) = health(&f);
+    assert!(collateral * BPS / debt >= 12_500);
+    // Counted: the Repay at the mark of 1.9 (722) and the swap (1).
+    assert_eq!(c.state().turnover, state.turnover + 723 * U);
+}
+
+#[test]
+fn a_donation_of_the_debt_asset_shrinks_the_shortfall_so_a_mid_range_buy_back_is_limit_and_a_resized_one_passes(
+) {
+    let f = sold(1_000 * U);
+    let c = f.client();
+    let debt = raw_debt(&f);
+    // Sized for the shortfall of 1,000: a fill in the middle of [1,000, 1,010].
+    let sized = debt + tolerance(&f, debt) / 2;
+    assert_eq!(sized, 1_005 * U);
+    // Anyone sends the vault 8 XLM: the shortfall falls to 992, its tolerance to 9.92, so a buy-back may receive at
+    // most 1,001.92.
+    f.donate(&f.xlm, 8 * U);
+    let shortfall = debt - xlm_held(&f);
+    assert_eq!(shortfall, 992 * U);
+    assert_eq!(shortfall + tolerance(&f, shortfall), 1_001 * U + 9_200_000);
+    let state = c.state();
+    let positions = pool(&f).get_positions(&f.vault);
+    fill(&f, Some(sized));
+    assert_eq!(
+        unwind(&f, &flatten(&f, 1_010 * U, 1_000 * U), u64::MAX),
+        Err(Error::Limit.into())
+    );
+    assert_eq!(c.state(), state);
+    assert_eq!(pool(&f).get_positions(&f.vault), positions);
+    // Re-sized to the middle of the new range, 992 + 4.96: 1,000 USDC paid for at least 990.
+    let resized = shortfall + tolerance(&f, shortfall) / 2;
+    assert_eq!(resized, 996 * U + 9_600_000);
+    fill(&f, Some(resized));
+    unwind(&f, &flatten(&f, 1_000 * U, 990 * U), u64::MAX).unwrap();
+    assert!(flat(&f));
+    assert_eq!(xlm_held(&f), 8 * U + resized - debt);
 }

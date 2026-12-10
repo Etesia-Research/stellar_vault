@@ -695,7 +695,11 @@ impl Vault {
         {
             panic_with_error!(&e, Error::Target);
         }
-        if e.ledger().sequence() < s.last_execution + c.cooldown {
+        if e.ledger().sequence()
+            < s.last_execution
+                .checked_add(c.cooldown)
+                .unwrap_or_else(|| panic_with_error!(&e, Error::Limit))
+        {
             panic_with_error!(&e, Error::Limit);
         }
         let old_distance = distance(&e, &mut prices, &target, before, &old);

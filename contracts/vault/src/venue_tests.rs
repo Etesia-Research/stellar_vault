@@ -6,19 +6,28 @@
 //! the Aquarius reward and boost tokens are Stellar asset contracts, as on mainnet.
 //!
 //! The budget is raised as in `soroswap_tests.rs`; the mainnet per-invocation limits still apply.
+//!
+//! The exempt flattens at the end run on the pinned Blend stack (`Fixture::blend_with_venue`) with these venues and a
+//! Soroswap router, factory and pair (`4c3db3eb…`, `5db738b0…`, `18051456…`). The pool's oracle is `OracleFixture`, a
+//! double; the venues are real, so no fill is set: each fill is found by quoting the real swap (`Quoter`, a test
+//! contract that swaps and reverts) and searching the input.
 extern crate std;
 use crate::{
+    blend::PoolClient,
+    configure_tests::call,
+    execution::AggregatorClient,
     soroswap_tests::{context_error, execute, origin, route, single, swap, v3, AMOUNT, FEE},
     testutils::{Fixture, VAULT_WASM},
     types::*,
 };
 use soroban_sdk::{
-    symbol_short,
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
+    contract, contractimpl, panic_with_error, symbol_short,
     testutils::Address as _,
     token::{StellarAssetClient, TokenClient},
     vec,
     xdr::{ScError, ScErrorCode},
-    Address, BytesN, Env, FromVal, IntoVal, Symbol, Vec, U256,
+    Address, BytesN, Env, FromVal, IntoVal, Symbol, Val, Vec, U256,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -53,6 +62,16 @@ mod sushi_pool {
 mod comet {
     soroban_sdk::contractimport!(file = "../../fixtures/wasm/comet_pool_d735c339.wasm");
 }
+#[allow(clippy::too_many_arguments)]
+mod soroswap_router {
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/soroswap_router.wasm");
+}
+mod soroswap_factory {
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/soroswap_factory.wasm");
+}
+mod soroswap_pair {
+    soroban_sdk::contractimport!(file = "../../fixtures/wasm/soroswap_pair.wasm");
+}
 
 const PROTOCOL_BPS: u32 = 10;
 const DEPTH: i128 = SEED_ASSETS * 100;
@@ -67,6 +86,8 @@ struct Venues {
     /// A listed and an unlisted USDC/XLM pool of each venue.
     sushi: [Address; 2],
     comet: [Address; 2],
+    /// The listed Soroswap USDC/XLM pair, in `venues(true)` only.
+    soroswap: Option<Address>,
 }
 
 // v3 with the Aquarius router, and pools seeded at parity with the oracle fixture.
@@ -74,8 +95,15 @@ struct Venues {
 // RESERVE/XLM under `hash`. Not listed: USDC/RISK under `hash`, USDC/XLM under `other_hash`, and a
 // second Sushi and Comet USDC/XLM pool.
 fn fixture() -> Venues {
+    venues(false)
+}
+/// `fixture()` when `short` is false. When it is true, the same venues and, besides: the vault on the pinned Blend
+/// stack (`Fixture::blend_with_venue`); the mainnet Soroswap router (`4c3db3eb…`), factory (`5db738b0…`) and pair
+/// (`18051456…`), a USDC/XLM pair seeded at parity as in `soroswap_tests.rs`, as v3's Soroswap router; and that pair
+/// listed last in route_contracts.
+fn venues(short: bool) -> Venues {
     let mut venues = None;
-    let f = Fixture::with_venue(Env::default(), false, false, |e, admin, tokens| {
+    let venue = |e: &Env, admin: &Address, tokens: &[Address]| {
         e.cost_estimate()
             .budget()
             .reset_limits(400_000_000, 1 << 30);
@@ -155,6 +183,19 @@ fn fixture() -> Venues {
             );
             pools.push_back(pool);
         }
+        let soroswap = short.then(|| {
+            let factory = e.register(soroswap_factory::WASM, ());
+            let pair_hash = e.deployer().upload_contract_wasm(soroswap_pair::WASM);
+            soroswap_factory::Client::new(e, &factory).initialize(admin, &pair_hash);
+            let router = e.register(soroswap_router::WASM, ());
+            let r = soroswap_router::Client::new(e, &router);
+            r.initialize(&factory);
+            r.add_liquidity(usdc, xlm, &DEPTH, &DEPTH, &0, &0, &lp, &u64::MAX);
+            (
+                router,
+                soroswap_factory::Client::new(e, &factory).get_pair(usdc, xlm),
+            )
+        });
         let v3 = e.register(
             v3::WASM,
             (
@@ -162,15 +203,26 @@ fn fixture() -> Venues {
                 Address::generate(e),
                 PROTOCOL_BPS,
                 PROTOCOL_BPS,
-                Address::generate(e),
+                soroswap
+                    .as_ref()
+                    .map(|(router, _)| router.clone())
+                    .unwrap_or_else(|| Address::generate(e)),
                 &aqua,
             ),
         );
-        let listed = vec![e, pools.get(0).unwrap(), pools.get(2).unwrap()];
-        venues = Some((aqua, hashes, pools));
+        let mut listed = vec![e, pools.get(0).unwrap(), pools.get(2).unwrap()];
+        if let Some((_, pair)) = &soroswap {
+            listed.push_back(pair.clone());
+        }
+        venues = Some((aqua, hashes, pools, soroswap.map(|(_, pair)| pair)));
         (v3, listed)
-    });
-    let (aqua, hashes, pools) = venues.unwrap();
+    };
+    let f = if short {
+        Fixture::blend_with_venue(Env::default(), venue)
+    } else {
+        Fixture::with_venue(Env::default(), false, false, venue)
+    };
+    let (aqua, hashes, pools, soroswap) = venues.unwrap();
     let e = &f.e;
     let mut config = f.client().config();
     for (a, b) in [
@@ -191,6 +243,7 @@ fn fixture() -> Venues {
         other_hash: hashes[4].clone(),
         sushi: [pools.get(0).unwrap(), pools.get(1).unwrap()],
         comet: [pools.get(2).unwrap(), pools.get(3).unwrap()],
+        soroswap,
         f,
     }
 }
@@ -518,4 +571,246 @@ fn curve_hop_fails_to_decode_in_the_native_and_the_wasm_vault_and_moves_nothing(
         assert_eq!(origin(e), (f.vault.clone(), ScError::Value(raised)));
         assert_eq!(f.client().holdings(), before);
     }
+}
+
+// An exempt flatten whose buy-back crosses each venue (read of stage 2, "The meeting with piece 08", row 3; design
+// 3.4 and 8.4), on the pinned Blend stack. The venues are real pools: a fill cannot be set, so the test finds, for
+// each fill it needs, the USDC input that the venue turns into exactly that XLM, by quoting the swap through the
+// aggregator in the same ledger state (`Quoter`) and searching the input.
+
+/// One whole token, seven decimals.
+const U: i128 = 10_000_000;
+
+/// Test code. What the aggregator pays for `s` in the current state, without changing it: the quoter swaps as the vault
+/// does (one authorization, the aggregator's pull of exactly `amount`), then reverts with the amount of `token_out`
+/// it received as its error code, so the top-level call, and the swap with it, is rolled back.
+#[contract]
+struct Quoter;
+#[contractimpl]
+impl Quoter {
+    pub fn quote(e: Env, v3: Address, s: Swap) {
+        let this = e.current_contract_address();
+        let out = TokenClient::new(&e, &s.token_out);
+        let before = out.balance(&this);
+        // Made after the read above: it holds for the next contract call only.
+        e.authorize_as_current_contract(vec![
+            &e,
+            InvokerContractAuthEntry::Contract(SubContractInvocation {
+                context: ContractContext {
+                    contract: s.token_in.clone(),
+                    fn_name: symbol_short!("transfer"),
+                    args: (&this, &v3, s.amount).into_val(&e),
+                },
+                sub_invocations: vec![&e],
+            }),
+        ]);
+        AggregatorClient::new(&e, &v3).swap_exact_in(
+            &this,
+            &s.token_in,
+            &s.amount,
+            &s.token_out,
+            &s.minimum,
+            &s.routes,
+            &None,
+        );
+        let received = u32::try_from(out.balance(&this) - before).unwrap();
+        panic_with_error!(&e, soroban_sdk::Error::from_contract_error(received));
+    }
+}
+/// The aggregator's protocol fee on `amount`, which a route's share leaves out.
+fn protocol_fee(amount: i128) -> i128 {
+    amount * i128::from(PROTOCOL_BPS) / BPS
+}
+/// A swap of `amount` of `input` for at least 99% of it in `output` (the slippage bound at the oracle fixture's equal
+/// marks), over one route of `hop`.
+fn over(f: &Fixture, input: &Address, output: &Address, amount: i128, hop: Hop) -> Swap {
+    Swap {
+        token_in: input.clone(),
+        token_out: output.clone(),
+        amount,
+        minimum: (amount * 99 + 99) / 100,
+        routes: vec![&f.e, route(f, amount - protocol_fee(amount), &[hop])],
+    }
+}
+/// The XLM that `quoter` receives for `paid` USDC over `hop`, read and rolled back.
+fn quote(v: &Venues, quoter: &Address, hop: &Hop, paid: i128) -> i128 {
+    let f = &v.f;
+    let mut s = over(f, &f.usdc, &f.xlm, paid, hop.clone());
+    s.minimum = 1;
+    match QuoterClient::new(&f.e, quoter).try_quote(&f.router, &s) {
+        Err(Ok(err)) if err.is_type(soroban_sdk::xdr::ScErrorType::Contract) => {
+            i128::from(err.get_code())
+        }
+        other => panic!("{other:?}"),
+    }
+}
+/// The least USDC input for which the venue of `hop` pays at least `fill` XLM, found by bisection (the fill grows with
+/// the input); the venue must pay exactly `fill` for it.
+fn paying(v: &Venues, quoter: &Address, hop: &Hop, fill: i128) -> i128 {
+    let (mut lo, mut hi) = (fill, fill * 101 / 100);
+    assert!(quote(v, quoter, hop, lo) < fill && quote(v, quoter, hop, hi) >= fill);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if quote(v, quoter, hop, mid) >= fill {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    assert_eq!(
+        quote(v, quoter, hop, hi),
+        fill,
+        "no input pays exactly {fill}"
+    );
+    hi
+}
+fn raw_debt(f: &Fixture) -> i128 {
+    let pool = PoolClient::new(&f.e, &f.pool);
+    let r = pool.get_reserve(&f.xlm);
+    let d = pool
+        .get_positions(&f.vault)
+        .liabilities
+        .get(r.config.index)
+        .unwrap_or(0);
+    (d * r.data.d_rate + PRICE_SCALE - 1) / PRICE_SCALE
+}
+fn xlm_held(f: &Fixture) -> i128 {
+    TokenClient::new(&f.e, &f.xlm).balance(&f.vault)
+}
+/// `venues(true)` with equity 10,000 USDC (the seed and 9,000 of the user's) and a short opened by the vault's own
+/// `execute`: 300 USDC of collateral, 100 XLM borrowed and sold for the Reserve asset over the Aquarius RESERVE/XLM
+/// pool, and 1 USDC into the Reserve asset over the Aquarius USDC/RESERVE pool (a plan must bring the book nearer the
+/// target). Health on the pool's oracle is 285 / 133.33, inside [1.25, 3]. No XLM is held: the shortfall of a buy-back
+/// is the whole debt. With a quoter holding 1,000 USDC.
+fn short() -> (Venues, Address) {
+    let v = venues(true);
+    let (f, e) = (&v.f, &v.f.e);
+    f.deposit(SEED_ASSETS * 9);
+    assert_eq!(f.client().total_assets(), 10_000 * U);
+    let (usdc, xlm, reserve) = (&f.usdc, &f.xlm, &f.reserve);
+    f.execute(vec![
+        e,
+        Action::Collateral(usdc.clone(), 300 * U),
+        Action::Borrow(xlm.clone(), 100 * U),
+        Action::Swap(over(
+            f,
+            xlm,
+            reserve,
+            100 * U,
+            aqua(e, xlm, &[(reserve, xlm, &v.hash, reserve)]),
+        )),
+        Action::Swap(over(
+            f,
+            usdc,
+            reserve,
+            U,
+            aqua(e, usdc, &[(usdc, reserve, &v.hash, reserve)]),
+        )),
+    ]);
+    assert_eq!((raw_debt(f), xlm_held(f)), (100 * U, 0));
+    let quoter = e.register(Quoter, ());
+    e.mock_all_auths();
+    StellarAssetClient::new(e, usdc).mint(&quoter, &(1_000 * U));
+    e.mock_auths(&[]);
+    (v, quoter)
+}
+/// The executor's `unwind` of `actions` with its exact authorization, checked on success.
+fn unwind(f: &Fixture, actions: &Vec<Action>) -> Result<(), soroban_sdk::Error> {
+    let args: Vec<Val> = (actions.clone(), f.client().state().nonce, u64::MAX).into_val(&f.e);
+    f.auth(&f.executor, "unwind", args.clone());
+    let r = call(f, "unwind", args.clone());
+    if r.is_ok() {
+        assert_eq!(f.e.auths(), f.authorized(&f.executor, "unwind", args));
+    }
+    r
+}
+/// For the buy-back hop that `hop` gives (with the pool that takes its USDC): on a fresh `short()` each time, an exempt
+/// `unwind` of [buy-back of USDC into XLM over the hop, Repay of 110 XLM (more than the debt), Release of the 300 USDC
+/// of collateral] with the venue paying exactly the shortfall, and exactly the shortfall plus its tolerance, flattens
+/// the short to zero and leaves `State.turnover` and `State.loss` unchanged; the venue paying one unit more than that
+/// is `Limit` and changes nothing.
+fn flattens_over(hop: fn(&Venues) -> (Hop, Address)) {
+    for at_tolerance in [false, true] {
+        let (v, quoter) = short();
+        let (f, e, c) = (&v.f, &v.f.e, v.f.client());
+        let pool = PoolClient::new(e, &f.pool);
+        let (hop, venue) = hop(&v);
+        let shortfall = raw_debt(f) - xlm_held(f);
+        let tolerance = shortfall * i128::from(c.config().max_slippage_bps) / BPS;
+        assert_eq!((shortfall, tolerance), (100 * U, U));
+        let fill = shortfall + if at_tolerance { tolerance } else { 0 };
+        let plan = |paid: i128| {
+            vec![
+                e,
+                Action::Swap(over(f, &f.usdc, &f.xlm, paid, hop.clone())),
+                Action::Repay(f.xlm.clone(), 110 * U),
+                Action::Release(f.usdc.clone(), 300 * U),
+            ]
+        };
+        let state = c.state();
+        let positions = pool.get_positions(&f.vault);
+        if at_tolerance {
+            let paid = paying(&v, &quoter, &hop, fill + 1);
+            assert_eq!(unwind(f, &plan(paid)), Err(Error::Limit.into()));
+            assert_eq!(c.state(), state);
+            assert_eq!(pool.get_positions(&f.vault), positions);
+            assert_eq!(xlm_held(f), 0);
+        }
+        let paid = paying(&v, &quoter, &hop, fill);
+        let usdc = TokenClient::new(e, &f.usdc);
+        let taken = usdc.balance(&venue);
+        unwind(f, &plan(paid)).unwrap();
+        // The venue of the hop took the route's USDC.
+        assert_eq!(usdc.balance(&venue) - taken, paid - protocol_fee(paid));
+        let p = pool.get_positions(&f.vault);
+        assert!(p.liabilities.is_empty() && p.collateral.is_empty());
+        assert!(c
+            .holdings()
+            .iter()
+            .all(|h| h.debt == 0 && h.collateral == 0));
+        // What is bought beyond the debt stays as spot XLM.
+        assert_eq!(xlm_held(f), fill - shortfall);
+        // Exempt: only the nonce and the last execution move.
+        assert_eq!(
+            c.state(),
+            State {
+                nonce: state.nonce + 1,
+                last_execution: e.ledger().sequence(),
+                ..state
+            }
+        );
+    }
+}
+
+#[test]
+fn an_exempt_flatten_with_a_soroswap_buy_back_passes_at_the_shortfall_and_at_its_tolerance_and_is_limit_one_unit_above(
+) {
+    flattens_over(|v| {
+        let pair = v.soroswap.clone().unwrap();
+        let hop = Hop::Soroswap(SoroswapHop {
+            pair: pair.clone(),
+            token_in: v.f.usdc.clone(),
+            token_out: v.f.xlm.clone(),
+        });
+        (hop, pair)
+    });
+}
+#[test]
+fn an_exempt_flatten_with_an_aquarius_buy_back_passes_at_the_shortfall_and_at_its_tolerance_and_is_limit_one_unit_above(
+) {
+    flattens_over(|v| {
+        let f = &v.f;
+        let hop = aqua(&f.e, &f.usdc, &[(&f.usdc, &f.xlm, &v.hash, &f.xlm)]);
+        (hop, aqua_pool(v, &f.usdc, &f.xlm))
+    });
+}
+#[test]
+fn an_exempt_flatten_with_a_sushiswap_v3_buy_back_passes_at_the_shortfall_and_at_its_tolerance_and_is_limit_one_unit_above(
+) {
+    flattens_over(|v| (sushi(v, &v.sushi[0]), v.sushi[0].clone()));
+}
+#[test]
+fn an_exempt_flatten_with_a_comet_buy_back_passes_at_the_shortfall_and_at_its_tolerance_and_is_limit_one_unit_above(
+) {
+    flattens_over(|v| (comet(v, &v.comet[0]), v.comet[0].clone()));
 }

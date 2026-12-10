@@ -1,3 +1,9 @@
+//! The configuration writer (`configure`, `migrate`), the schema gate and `lock`, on the native vault; where a pool is
+//! configured it is the pool double (`PoolFixture`).
+//!
+//! Storage written directly, not reached through the vault: the vault's positions in the pool double
+//! (`Fixture::positions`), the double's reserve list and its pending-reward (emission) records, which the vault no
+//! longer reads; and the vault's stored schema (`set_schema`), to stand for a migration pending.
 extern crate std;
 use crate::{
     storage::Key,

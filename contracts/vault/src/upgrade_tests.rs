@@ -511,6 +511,41 @@ fn previous_views(f: &Fixture) -> PreviousViews {
         c.total_assets(),
     )
 }
+/// Calls `name`, which the running code does not export, and asserts what the host gives: the call reverts with
+/// `(Context, InvalidAction)`, to which the host narrows a recoverable non-contract error at the call boundary, and its
+/// diagnostic events record the cause, `(WasmVm, MissingValue)` "trying to invoke non-existent contract function".
+fn no_such_function(f: &Fixture, name: &str) {
+    use soroban_sdk::xdr::{ScError, ScErrorCode, ScErrorType, ScString, ScSymbol, ScVec, StringM};
+    assert_eq!(
+        call(f, name, ().into_val(&f.e)),
+        Err(soroban_sdk::Error::from_type_and_code(
+            ScErrorType::Context,
+            ScErrorCode::InvalidAction
+        ))
+    );
+    let cause = ScVal::Vec(Some(ScVec(
+        std::vec![
+            ScVal::String(ScString(
+                StringM::try_from("trying to invoke non-existent contract function").unwrap()
+            )),
+            ScVal::Symbol(ScSymbol(StringM::try_from(name).unwrap())),
+        ]
+        .try_into()
+        .unwrap(),
+    )));
+    assert!(f
+        .e
+        .host()
+        .get_diagnostic_events()
+        .unwrap()
+        .0
+        .iter()
+        .any(|h| {
+            let ContractEventBody::V0(body) = &h.event.body;
+            body.topics.get(1) == Some(&ScVal::Error(ScError::WasmVm(ScErrorCode::MissingValue)))
+                && body.data == cause
+        }));
+}
 /// `upgrade` to `hash` reverts on the admin's missing authorization when a user authorizes it: the running code found
 /// the admin in the stored `Config`.
 fn upgrade_needs_the_admin(f: &Fixture, hash: &BytesN<32>) {
@@ -684,8 +719,13 @@ fn three_releases_upgrade_in_order_and_each_exposes_upgrade_and_lock() {
     assert_eq!(persistent(&f), persistent_before);
     assert_eq!(views(&f), migrated(mid, 1));
 
+    // This release adds one entry point to the schema 1 build's, `executor` (piece 07): the only difference.
     let spec = wasm_functions(VAULT_WASM);
-    for wasm in BUILDS {
+    let mut schema_1 = spec.clone();
+    schema_1.retain(|n| n != "executor");
+    assert_eq!(schema_1.len(), spec.len() - 1);
+    assert_eq!(wasm_functions(VAULT_WASM_1), schema_1);
+    for wasm in &BUILDS[1..] {
         assert_eq!(wasm_functions(wasm), spec);
     }
     for name in [
@@ -783,9 +823,15 @@ fn the_schema_1_build_runs_upgrade_over_storage_that_the_release_migrated() {
     assert_eq!(upgrade(&f, &one), Ok(()));
     assert_eq!(f.vault.executable(), Some(Executable::Wasm(one.clone())));
     assert_eq!(c.schema_version(), 2);
-    for (name, r) in every(&f, &table, &["upgrade", "schema_version", "locked"]) {
+    // `executor` is this release's one added entry point (piece 07): the schema 1 code has no such function.
+    for (name, r) in every(
+        &f,
+        &table,
+        &["upgrade", "schema_version", "locked", "executor"],
+    ) {
         assert_eq!(r, Err(Error::Schema.into()), "{name}");
     }
+    no_such_function(&f, "executor");
     upgrade_needs_the_admin(&f, &two);
     assert_eq!(upgrade(&f, &two), Ok(()));
     assert_eq!(f.vault.executable(), Some(Executable::Wasm(two)));
@@ -1012,4 +1058,279 @@ fn the_only_executable_change_is_the_wasm_update_inside_upgrade() {
         std::vec![("upgrade.rs", 1)]
     );
     assert_eq!(found("executable_refs"), std::vec![]);
+}
+
+/// Asserts that the last top-level call trapped in `name`'s own code, with no error of a called contract: the call
+/// reverts with `(Context, InvalidAction)` and the host's diagnostic events record `(WasmVm, InvalidAction)` "VM call
+/// trapped: UnreachableCodeReached" in `name`, the trap of a failed `unwrap` in the release build.
+fn trapped(f: &Fixture, r: Result<(), soroban_sdk::Error>, name: &str) {
+    use soroban_sdk::xdr::{ScError, ScErrorCode, ScErrorType, ScString, ScSymbol, ScVec, StringM};
+    assert_eq!(
+        r,
+        Err(soroban_sdk::Error::from_type_and_code(
+            ScErrorType::Context,
+            ScErrorCode::InvalidAction
+        ))
+    );
+    let cause = ScVal::Vec(Some(ScVec(
+        std::vec![
+            ScVal::String(ScString(
+                StringM::try_from("VM call trapped: UnreachableCodeReached").unwrap()
+            )),
+            ScVal::Symbol(ScSymbol(StringM::try_from(name).unwrap())),
+        ]
+        .try_into()
+        .unwrap(),
+    )));
+    assert!(f
+        .e
+        .host()
+        .get_diagnostic_events()
+        .unwrap()
+        .0
+        .iter()
+        .any(|h| {
+            let ContractEventBody::V0(body) = &h.event.body;
+            body.topics.get(1) == Some(&ScVal::Error(ScError::WasmVm(ScErrorCode::InvalidAction)))
+                && body.data == cause
+        }));
+}
+
+/// The read of stage 2 (brief-07 `read-stage-2-vault.md`, "The meeting with piece 08", row 5) suspected this from the
+/// code alone; observed here, on the schema 1 build's storage and this release's WASM.
+///
+/// OBSERVED, NOT DECIDED: a converting `migrate` whose `Config` changes `assets`, `pool` or `pool_assets` traps, and
+/// the vault stays at schema 1 with its storage unchanged. In `upgrade.rs` `rewrite`, a change of any of the three
+/// lists runs `pricing::holdings` (upgrade.rs:31-33), which decodes the stored `Config` (`storage::config`,
+/// pricing.rs:67) while the stored value still has schema 1's twenty fields: `migrate` writes the new `Config` only
+/// after that (upgrade.rs:43). On the native code the same storage gives the panic "called `Result::unwrap()` on an
+/// `Err` value: ConversionError" in `migrate`. The same migration with the three lists unchanged passes, and
+/// `configure` then makes each change. Whether the migration should accept the change, or the rule should be that it
+/// keeps the three lists and `configure` changes them afterwards, is for the lead and the user to decide; this test
+/// asserts what the code does today.
+#[test]
+fn a_converting_migration_from_schema_1_that_changes_assets_pool_or_pool_assets_traps_and_changes_nothing(
+) {
+    for case in ["assets", "pool", "pool_assets"] {
+        // `pool` is set where the schema 1 vault has none; `pool_assets` is reduced where it has a pool.
+        let pooled = case == "pool_assets";
+        let f = Fixture::from_wasm(VAULT_WASM_1, pooled, pooled);
+        let (e, c) = (&f.e, f.client());
+        let [_, two, _, _] = hashes(&f);
+        let kept = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
+        let mut changed = kept.clone();
+        match case {
+            "assets" => {
+                // RISK is held nowhere and named in no list.
+                let i = changed
+                    .assets
+                    .iter()
+                    .position(|a| a.address == f.risk)
+                    .unwrap();
+                changed.assets.remove(i as u32);
+            }
+            "pool" => {
+                assert_eq!(kept.pool, None);
+                changed.pool = Some(f.pool.clone());
+            }
+            _ => {
+                assert_eq!(
+                    kept.pool_assets,
+                    vec![e, f.usdc.clone(), f.xlm.clone(), f.risk.clone()]
+                );
+                changed.pool_assets = vec![e, f.usdc.clone(), f.xlm.clone()];
+            }
+        }
+        assert_ne!(changed, kept);
+        assert_eq!(upgrade(&f, &two), Ok(()));
+        let (instance_before, persistent_before) = (instance(&f), persistent(&f));
+
+        let r = migrate(&f, &changed);
+        trapped(&f, r, "migrate");
+        assert_eq!(c.schema_version(), 1, "{case}");
+        assert_eq!(instance(&f), instance_before, "{case}");
+        assert_eq!(persistent(&f), persistent_before, "{case}");
+        vault_events(&f, &[]);
+
+        // The change itself is one the writer accepts: the migration with the lists unchanged, then `configure`.
+        assert_eq!(migrate(&f, &kept), Ok(()), "{case}");
+        assert_eq!(c.schema_version(), 2);
+        f.auth(&f.admin, "configure", (changed.clone(),).into_val(e));
+        assert_eq!(
+            call(&f, "configure", (changed.clone(),).into_val(e)),
+            Ok(()),
+            "{case}"
+        );
+        assert_eq!(c.config(), changed, "{case}");
+    }
+}
+
+/// The vault from the schema 1 build on the pool double, the user's 1,000 USDC deposited, with a short that schema 1
+/// opened and the converting migration keeps (read of stage 2, "The meeting with piece 08", row 4): 1 USDC supplied,
+/// 1,500 USDC and 100 RISK as collateral, 10 XLM and 10 USDC borrowed and held. Schema 1 named any pool asset on a
+/// leg but Supply. The pool double prices RISK, like every asset, on `OracleFixture`'s default mark (1 at the ledger's
+/// time): the health read of this release then counts the RISK collateral, which needs that price fresh.
+fn previous_short() -> Fixture {
+    let f = Fixture::from_wasm(VAULT_WASM_1, true, true);
+    let (e, c) = (&f.e, f.client());
+    f.deposit(SEED_ASSETS);
+    f.donate(&f.risk, 100 * U);
+    let mut target = target_v1(&f);
+    target.yield_bps = 100;
+    target.weights = Vec::from_iter(
+        e,
+        target.assets.iter().map(|a| {
+            if a == f.usdc {
+                345
+            } else if a == f.xlm {
+                250
+            } else if a == f.reserve {
+                9_405
+            } else {
+                0
+            }
+        }),
+    );
+    let args: Vec<Val> = (target.clone(),).into_val(e);
+    f.auth(&f.executor, "publish_target", args.clone());
+    let mut actions = vec![e, Action::Supply(f.usdc.clone(), U)];
+    // Schema 1's `max_leg_bps` (20% of 2,100 USDC of equity) bounds each leg.
+    for _ in 0..4 {
+        actions.push_back(Action::Collateral(f.usdc.clone(), 375 * U));
+    }
+    actions.push_back(Action::Collateral(f.risk.clone(), 100 * U));
+    actions.push_back(Action::Borrow(f.xlm.clone(), 10 * U));
+    actions.push_back(Action::Borrow(f.usdc.clone(), 10 * U));
+    let plan = Plan {
+        target: e.invoke_contract(&f.vault, &Symbol::new(e, "publish_target"), args),
+        epoch: target.epoch,
+        nonce: c.state().nonce,
+        version: c.state().version,
+        deadline: target.expiry,
+        actions,
+    };
+    f.auth(&f.executor, "execute", (plan.clone(),).into_val(e));
+    c.execute(&plan);
+    assert_eq!(
+        held(&f, &f.usdc),
+        (2_000 * U - U - 1_500 * U + 10 * U, U, 1_500 * U, 10 * U)
+    );
+    assert_eq!(held(&f, &f.xlm), (10 * U, 0, 0, 10 * U));
+    assert_eq!(held(&f, &f.risk), (0, 0, 100 * U, 0));
+    f
+}
+/// One whole token, seven decimals.
+const U: i128 = 10_000_000;
+/// (spot, supply, collateral, debt) of `asset`.
+fn held(f: &Fixture, asset: &Address) -> (i128, i128, i128, i128) {
+    let h = f
+        .client()
+        .holdings()
+        .iter()
+        .find(|h| h.asset == *asset)
+        .unwrap();
+    (h.spot, h.supply, h.collateral, h.debt)
+}
+/// The user's withdraw of `amount` to the user, with the user's exact authorization, checked on success.
+fn user_withdraw(f: &Fixture, amount: i128) -> Result<(), soroban_sdk::Error> {
+    let args: Vec<Val> = (amount, &f.user, &f.user, &f.user).into_val(&f.e);
+    f.auth(&f.user, "withdraw", args.clone());
+    let r = call(f, "withdraw", args.clone());
+    if r.is_ok() {
+        assert_eq!(f.e.auths(), f.authorized(&f.user, "withdraw", args));
+    }
+    r
+}
+
+#[test]
+fn from_the_schema_1_build_with_a_short_open_migrate_refuses_borrowing_off_and_with_it_on_exits_and_an_exempt_unwind_run_without_a_target(
+) {
+    let f = previous_short();
+    let (e, c) = (&f.e, f.client());
+    let pool = crate::blend::PoolClient::new(e, &f.pool);
+    let [_, two, _, _] = hashes(&f);
+    let config = converted(&f, &vec![e, aqua_pool(e, &f.usdc, &f.xlm)], 25_000);
+    assert!(config.borrowing);
+    assert_eq!(upgrade(&f, &two), Ok(()));
+
+    // `borrowing` off with collateral and debt open: refused, and nothing in storage moves.
+    let mut off = config.clone();
+    off.borrowing = false;
+    let (instance_before, persistent_before) = (instance(&f), persistent(&f));
+    let positions = pool.get_positions(&f.vault);
+    assert_eq!(migrate(&f, &off), Err(Error::Invalid.into()));
+    assert_eq!(c.schema_version(), 1);
+    assert_eq!(instance(&f), instance_before);
+    assert_eq!(persistent(&f), persistent_before);
+    assert_eq!(pool.get_positions(&f.vault), positions);
+
+    // `borrowing` on: the migration passes and removes the target.
+    assert_eq!(migrate(&f, &config), Ok(()));
+    assert_eq!(c.schema_version(), 2);
+    assert_eq!(c.config(), config);
+    assert_eq!(c.try_target(), Err(Ok(Error::Target.into())));
+    assert_eq!(pool.get_positions(&f.vault), positions);
+
+    let usdc = TokenClient::new(e, &f.usdc);
+    let spot = held(&f, &f.usdc).0;
+    assert_eq!(spot, 509 * U);
+    // `max_withdraw` is the user's claim: spot and the releasable collateral cover it.
+    assert_eq!(c.max_withdraw(&f.user), 1_045 * U);
+    assert_eq!(
+        c.max_withdraw(&f.user),
+        c.preview_redeem(&c.balance(&f.user))
+    );
+    // A withdraw of 600 USDC, 91 more than spot: the 91 are released from the USDC collateral.
+    let paid = usdc.balance(&f.user);
+    assert_eq!(user_withdraw(&f, 600 * U), Ok(()));
+    assert_eq!(usdc.balance(&f.user) - paid, 600 * U);
+    assert_eq!(held(&f, &f.usdc), (0, U, 1_409 * U, 10 * U));
+
+    // `max_withdraw` is again the user's claim, now all of it to be released (no spot is left). One unit more needs
+    // more shares than the user holds: `InsufficientBalance`. A withdraw of exactly the returned amount passes.
+    let max = c.max_withdraw(&f.user);
+    assert_eq!(max, 445 * U - 1);
+    assert_eq!(max, c.preview_redeem(&c.balance(&f.user)));
+    let (state, positions) = (c.state(), pool.get_positions(&f.vault));
+    assert_eq!(
+        user_withdraw(&f, max + 1),
+        Err(Error::InsufficientBalance.into())
+    );
+    assert_eq!(
+        (c.state(), pool.get_positions(&f.vault)),
+        (state, positions)
+    );
+    let paid = usdc.balance(&f.user);
+    assert_eq!(user_withdraw(&f, max), Ok(()));
+    assert_eq!(usdc.balance(&f.user) - paid, max);
+    assert_eq!(held(&f, &f.usdc), (0, U, 1_409 * U - max, 10 * U));
+    // What is left of the user's shares is worth less than one unit.
+    assert_eq!(c.max_withdraw(&f.user), 0);
+
+    // An exempt `unwind` of Releases and Repays of schema 1's positions: the USDC and XLM debt repaid (10 USDC released
+    // first, spot being empty) and the RISK collateral released.
+    let state = c.state();
+    let actions = vec![
+        e,
+        Action::Release(f.usdc.clone(), 10 * U),
+        Action::Repay(f.usdc.clone(), 10 * U),
+        Action::Repay(f.xlm.clone(), 10 * U),
+        Action::Release(f.risk.clone(), 100 * U),
+    ];
+    let args: Vec<Val> = (actions, state.nonce, u64::MAX).into_val(e);
+    f.auth(&f.executor, "unwind", args.clone());
+    assert_eq!(call(&f, "unwind", args.clone()), Ok(()));
+    assert_eq!(e.auths(), f.authorized(&f.executor, "unwind", args));
+    assert_eq!(held(&f, &f.usdc), (0, U, 1_399 * U - max, 0));
+    assert_eq!(held(&f, &f.xlm), (0, 0, 0, 0));
+    assert_eq!(held(&f, &f.risk), (100 * U, 0, 0, 0));
+    // Exempt: `State.turnover` and `State.loss` do not move; only the nonce and the last execution do.
+    assert_eq!(
+        c.state(),
+        State {
+            nonce: state.nonce + 1,
+            last_execution: e.ledger().sequence(),
+            ..state
+        }
+    );
 }

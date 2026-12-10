@@ -1,7 +1,14 @@
+//! D7-08, exits while short (design-stage-2.md 2), on the pool double (`PoolFixture`), every auth mocked.
+//!
+//! Storage written directly, not reached through the vault: `short` writes the vault's positions into the pool double
+//! and burns spot USDC; `set` and `set_min_collateral` write the double's reserve values and `min_collateral`. Two
+//! tests write the vault's own `Config`: `max_debt_bps` 0 with debt open, and `borrowing` off with collateral or debt
+//! open, a state that `configure` and `migrate` now refuse (`upgrade.rs` `rewrite`); it is kept as a state that storage
+//! written by earlier code can hold.
 extern crate std;
 use crate::{
     blend::{PoolClient, Positions},
-    testutils::{invoked, Fixture},
+    testutils::{invoked, Fixture, OracleFixture},
     types::*,
 };
 use soroban_sdk::{
@@ -340,7 +347,8 @@ fn max_withdraw_is_zero_without_reverting_at_the_edges() {
         c.try_withdraw(&1, &f.user, &f.user, &f.user),
         Err(Ok(Error::Liquidity.into()))
     );
-    // `borrowing` off with debt open: the health read refuses, as before.
+    // `borrowing` off with debt open: the health read refuses, as before. Written to storage: `configure` and `migrate`
+    // now refuse `borrowing` off while the pool reports collateral or debt for the vault (`upgrade.rs` `rewrite`).
     let f = state();
     let c = f.client();
     f.e.as_contract(&f.vault, || {
@@ -356,6 +364,68 @@ fn max_withdraw_is_zero_without_reverting_at_the_edges() {
         c.try_withdraw(&1, &f.user, &f.user, &f.user),
         Err(Ok(Error::BorrowingDisabled.into()))
     );
+    // The pool's oracle unusable while debt is open (design 8.5, the user's decision): stale (one second older than
+    // min(`max_price_age`, 86,400)), future-dated, zero or negative for the XLM debt, or no price at all. For the first
+    // four the pool double is pointed at an oracle of its own, so that the vault's marks stay fresh and equity is
+    // computed. `max_withdraw` and `max_redeem` are 0; a withdraw, even of one unit from spot, still reverts with
+    // `Pricing` at its health check.
+    let f = state();
+    let (e, c) = (&f.e, f.client());
+    let pool_oracle = e.register(OracleFixture, ());
+    e.as_contract(&f.pool, || {
+        e.storage()
+            .instance()
+            .set(&symbol_short!("oracle"), &pool_oracle)
+    });
+    let max = c.max_withdraw(&f.user);
+    assert!(max > 0);
+    let now = e.ledger().timestamp();
+    let age = c.config().max_price_age.min(86_400);
+    let pool_mark = |price: i128, timestamp: u64| {
+        e.as_contract(&pool_oracle, || {
+            e.storage()
+                .instance()
+                .set(&f.xlm, &Mark { price, timestamp })
+        })
+    };
+    // At the age limit the price is still used.
+    pool_mark(PRICE_SCALE, now - age);
+    assert_eq!(c.max_withdraw(&f.user), max);
+    for (price, timestamp) in [
+        (PRICE_SCALE, now - age - 1),
+        (PRICE_SCALE, now + 1),
+        (0, now),
+        (-PRICE_SCALE, now),
+    ] {
+        pool_mark(price, timestamp);
+        assert!(c.total_assets() > 0);
+        assert_eq!(
+            c.try_max_withdraw(&f.user),
+            Ok(Ok(0)),
+            "{price} at {timestamp}"
+        );
+        assert_eq!(
+            c.try_max_redeem(&f.user),
+            Ok(Ok(0)),
+            "{price} at {timestamp}"
+        );
+        assert_eq!(
+            c.try_withdraw(&1, &f.user, &f.user, &f.user),
+            Err(Ok(Error::Pricing.into())),
+            "{price} at {timestamp}"
+        );
+    }
+    // The pool's oracle has no price for the XLM debt; the vault's marks are unchanged.
+    let f = state();
+    let c = f.client();
+    f.no_lastprice(&f.xlm);
+    assert!(c.total_assets() > 0);
+    assert_eq!(c.try_max_withdraw(&f.user), Ok(Ok(0)));
+    assert_eq!(c.try_max_redeem(&f.user), Ok(Ok(0)));
+    assert_eq!(
+        c.try_withdraw(&1, &f.user, &f.user, &f.user),
+        Err(Ok(Error::Pricing.into()))
+    );
     // Non-positive equity.
     let f = short(&[], SEED_ASSETS * 30, 0, 0);
     let c = f.client();
@@ -368,6 +438,8 @@ fn max_withdraw_is_zero_without_reverting_at_the_edges() {
 #[test]
 fn without_borrowing_the_collateral_is_not_releasable() {
     let f = short(&[(0, SEED_ASSETS)], 0, 0, SEED_ASSETS);
+    // Written to storage: `configure` and `migrate` now refuse `borrowing` off while the pool reports collateral for
+    // the vault (`upgrade.rs` `rewrite`).
     f.e.as_contract(&f.vault, || {
         let mut config = crate::storage::config(&f.e);
         config.borrowing = false;

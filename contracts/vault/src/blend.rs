@@ -114,6 +114,13 @@ pub fn health(e: &Env) -> (i128, i128) {
 
 /// `health`, the pool's `min_collateral` and the USDC collateral leg, if the vault has one.
 fn health_detail(e: &Env) -> (i128, i128, i128, Option<Leg>) {
+    priced_health(e)
+        .unwrap_or_else(|| soroban_sdk::panic_with_error!(e, crate::types::Error::Pricing))
+}
+
+/// `health_detail`, or `None` where the pool's oracle has no price for a reserve the vault holds, or one that is not
+/// positive, is dated in the future or is older than the smaller of `max_price_age` and one day.
+fn priced_health(e: &Env) -> Option<(i128, i128, i128, Option<Leg>)> {
     use crate::{
         math::{add, mul_div},
         storage,
@@ -122,12 +129,12 @@ fn health_detail(e: &Env) -> (i128, i128, i128, Option<Leg>) {
     use soroban_sdk::panic_with_error;
     let c = storage::config(e);
     let Some(address) = c.pool else {
-        return (0, 0, 0, None);
+        return Some((0, 0, 0, None));
     };
     let pool = PoolClient::new(e, &address);
     let positions = pool.get_positions(&e.current_contract_address());
     if positions.liabilities.is_empty() {
-        return (0, 0, 0, None);
+        return Some((0, 0, 0, None));
     }
     if !c.borrowing {
         panic_with_error!(e, Error::BorrowingDisabled);
@@ -144,12 +151,10 @@ fn health_detail(e: &Env) -> (i128, i128, i128, Option<Leg>) {
         if b == 0 && d == 0 {
             continue;
         }
-        let p = oracle
-            .lastprice(&OracleAsset::Stellar(a.clone()))
-            .unwrap_or_else(|| panic_with_error!(e, Error::Pricing));
+        let p = oracle.lastprice(&OracleAsset::Stellar(a.clone()))?;
         let now = e.ledger().timestamp();
         if p.price <= 0 || p.timestamp > now || now - p.timestamp > c.max_price_age.min(86_400) {
-            panic_with_error!(e, Error::Pricing);
+            return None;
         }
         let b_amount = mul_div(e, b, r.data.b_rate, 1_000_000_000_000, false);
         let d_amount = mul_div(e, d, r.data.d_rate, 1_000_000_000_000, true);
@@ -173,13 +178,13 @@ fn health_detail(e: &Env) -> (i128, i128, i128, Option<Leg>) {
             });
         }
     }
-    (collateral, debt, config.min_collateral, leg)
+    Some((collateral, debt, config.min_collateral, leg))
 }
 
 /// What one request of type 3 can release from the vault's USDC collateral, `held` in underlying units, in this
 /// ledger, and `ceil(b_rate / 10^12)`: what the burn of b-tokens rounded up can take from the collateral beyond the
 /// amount released. With `debt` open the release also keeps health at `min_health_bps` and the pool's
-/// `min_collateral`, and is `None` if health is already below `min_health_bps`.
+/// `min_collateral`, and is `None` if health is already below `min_health_bps` or the pool's oracle cannot be used.
 pub fn releasable(e: &Env, held: i128, debt: bool) -> Option<(i128, i128)> {
     use crate::{
         math::mul_div,
@@ -189,7 +194,7 @@ pub fn releasable(e: &Env, held: i128, debt: bool) -> Option<(i128, i128)> {
     use soroban_sdk::token::TokenClient;
     let c = storage::config(e);
     let (reserve, max) = if debt {
-        let (collateral, debt, min_collateral, leg) = health_detail(e);
+        let (collateral, debt, min_collateral, leg) = priced_health(e)?;
         let floor = mul_div(e, debt, i128::from(c.min_health_bps), BPS, true);
         if collateral < floor {
             return None;

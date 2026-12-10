@@ -275,6 +275,19 @@ fn max_withdraw_of(e: &Env, prices: &mut Prices, owner: &Address) -> i128 {
         fees::preview(e, a).supply,
         false,
     );
+    // An open liquidation auction refuses every collateral withdrawal (pool/src/pool/submit.rs:170-177). Read only when
+    // a release would be counted; the pool's read of an absent auction traps, which a `try_` call returns.
+    let release = if debt > 0
+        && release > 0
+        && claim > usdc.spot
+        && blend::PoolClient::new(e, &c.pool.clone().unwrap())
+            .try_get_auction(&0, &e.current_contract_address())
+            .is_ok()
+    {
+        0
+    } else {
+        release
+    };
     let mut max = claim.min(add(e, usdc.spot, release));
     if debt > 0 {
         // Equity left is at least equity - payout - unit, and must be at least ceil(debt x 10,000 / max_debt_bps).
