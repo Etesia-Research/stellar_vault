@@ -5,9 +5,10 @@ The A48 qualification scope excludes SHX: XLM/AQUA/ETH/BTC and USTRY require sou
 Implemented locally **2026-09-18**, on vault baseline `8aa9290`. See [acceptance](d3-acceptance.md) and the
 [network/source manifest](evidence/d3-network-manifest.json).
 The provider was later simplified to Reflector only, removing the Soroswap TWAP
-circuit breaker; recorded D3 evidence predates that change. That provider is
+circuit breaker; recorded D3 evidence predates that change. The Tranche 2 build of the provider is
 deployed on Stellar testnet ([manifest](../deploy/testnet/pre-2026-12-16-reset.json),
-`provider`); the mainnet items are in the
+`provider`), and the release `v0.2.0-rc.1` build with the vault of
+[`t3-vault.json`](../deploy/testnet/t3-vault.json); the mainnet items are in the
 [mainnet readiness checklist](tranche-2/d6-05-mainnet-readiness-checklist.md).
 
 ## Contract and units
@@ -79,9 +80,10 @@ operations; the provider cannot restore an archived code/instance or feed.
 
 Errors: `1 Config`, `2 Unknown`, `3 Invocation`, `4 Identity`, `5 Missing`,
 `6 Invalid`, `7 Future`, `8 Stale`, `9 Overflow`, `10 Locked`, `11 Schema`.
-`Identity` is raised at construction and migration only. `Locked` and `Schema`
-are refusals of `upgrade`, `migrate` and `lock` (section 7.6), and `Schema` is
-also the reads' answer while a migration is pending. Diagnostics use zero for success.
+`Identity` is raised at construction and migration only. `Locked` is the
+refusal of `upgrade`, `migrate` and `lock` after the lock. `Schema` is the reads' and
+`lock`'s answer while a migration is pending, and `migrate`'s when the stored version is
+ahead of the code's; `upgrade` never returns it (section 7.6). Diagnostics use zero for success.
 A failed priced action rolls back; automatic refusal does not set/clear the
 vault guardian pause bit. Pricing recovers permissionlessly once every feed leg is
 valid again. D2 qualified basket exits and price-independent position recovery

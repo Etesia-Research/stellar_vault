@@ -112,7 +112,7 @@ Upgrade, lock, migration and `configure` are in section 7, fees and the timelock
 | `max_slippage_bps` | `u32` | Swap loss against the marks |
 | `max_leg_bps` | `u32` | Largest leg, share of equity |
 | `max_turnover_bps`, `max_loss_bps` | `u32` | Turnover and loss per window, share of equity |
-| `cooldown` | `u32` | Ledgers between two `execute` calls |
+| `cooldown` | `u32` | Ledgers that an `execute` waits after the last `execute` or `unwind` |
 | `max_debt_bps` | `u32` | Debt bound, share of equity |
 | `min_health_bps`, `max_health_bps` | `u32` | Health floor; health ceiling of a plan that posts collateral |
 
@@ -154,7 +154,7 @@ the aggregator as they are; which hops it accepts is in section 11.
 | 5 | `Expired` | A deadline or the target's expiry has passed |
 | 6 | `Paused` | The vault is paused; an adding leg in `unwind` |
 | 7 | `Pricing` | A mark, or the pool oracle's price while debt is open, is unusable |
-| 8 | `Insolvent` | Equity is not positive |
+| 8 | `Insolvent` | Equity is not positive, in a flow, a conversion or a preview. `execute` and `unwind` answer it with `Invalid`; an exit that would leave it with debt open answers `Liquidity` |
 | 9 | `Liquidity` | An exit that cannot be paid or would breach the debt or health bound |
 | 10 | `ExternalClaim` | A pool position outside `pool_assets`; `redeem_in_kind` with a pool position |
 | 11 | `CatchUp` | More than a year since the last fee settlement |
@@ -220,8 +220,11 @@ request 9, before it ([revision specification](revision-specification.md), secti
   `get_reserve_list`, which the vault does not call. `Request` is `{ request_type: u32, address: Address,
   amount: i128 }`; the vault sends types 0 supply, 1 withdraw, 2 collateral, 3 release, 4 borrow, 5 repay and
   9 delete liquidation auction. `Positions` is `{ liabilities, collateral, supply }`, each `Map<u32, i128>` by reserve
-  index. `PoolConfig` is `{ oracle, min_collateral, bstop_rate, status, max_positions }`; `Reserve` is
-  `{ asset, config: ReserveConfig, data: ReserveData, scalar }`.
+  index. `PoolConfig` is `{ oracle: Address, min_collateral: i128, bstop_rate: u32, status: u32, max_positions: u32 }`;
+  `Reserve` is `{ asset: Address, config: ReserveConfig, data: ReserveData, scalar: i128 }`. `ReserveConfig` is
+  `{ index, decimals, c_factor, l_factor, util, max_util, r_base, r_one, r_two, r_three, reactivity: u32,
+  supply_cap: i128, enabled: bool }` (the first eleven are `u32`); `ReserveData` is `{ d_rate, b_rate, ir_mod,
+  b_supply, d_supply, backstop_credit: i128, last_time: u64 }` (the first six are `i128`).
 - **The pool's oracle** (`PoolConfig.oracle`), for health while debt is open:
   `lastprice(asset: OracleAsset) -> Option<PriceData>`, with `OracleAsset` `Stellar(Address)` or `Other(Symbol)` and
   `PriceData` `{ price: i128, timestamp: u64 }`.

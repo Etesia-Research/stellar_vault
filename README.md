@@ -66,11 +66,12 @@ To read one:
 | USDC (Blend testnet USDC) | [CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU](https://stellar.expert/explorer/testnet/contract/CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU) |
 | tRESERVE, testnet stand-in for USTRY | [CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7](https://stellar.expert/explorer/testnet/contract/CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7) |
 
-All ids, roles, limits and code hashes are in the [deployment manifest](deploy/testnet/pre-2026-12-16-reset.json).
+These are the Tranche 2 vaults. All their ids, roles, limits and code hashes are in the [deployment manifest](deploy/testnet/pre-2026-12-16-reset.json).
+The upgradable revision is deployed on testnet as a separate vault, at release `v0.2.0-rc.1`; its manifest is [`deploy/testnet/t3-vault.json`](deploy/testnet/t3-vault.json).
 
 ### Deployed code
 
-Both vaults run WASM `ac188cbf790c3fa3a4112fb4f2abe0dfd587303936e2c132f2df9eb062d41b47`, and the pricing provider runs `3070b68c3ec31a8f200646c42a3305d92ff42ed83785d234572457c03733201c`.
+Both Tranche 2 vaults run WASM `ac188cbf790c3fa3a4112fb4f2abe0dfd587303936e2c132f2df9eb062d41b47`, and the pricing provider runs `3070b68c3ec31a8f200646c42a3305d92ff42ed83785d234572457c03733201c`.
 Building commit [`5807b85`](https://github.com/Etesia-Research/stellar_vault/tree/5807b8535ed26224e7e6155ac65a6e4581d81752) with `stellar contract build --locked --optimize` (Stellar CLI 28.1.0, Rust 1.99.1) reproduces both byte for byte.
 
 `master` adds after that commit the yield-limit tolerance ([`7e4934c`](https://github.com/Etesia-Research/stellar_vault/commit/7e4934c7dc8d2755a9c603247c4d3bbb08779e06), described in the [mainnet readiness checklist](docs/tranche-2/d6-05-mainnet-readiness-checklist.md#platform)), then the upgradable revision of the vault, pricing and adapter contracts.
@@ -95,16 +96,16 @@ Mainnet routing and liquidity for each asset are measured in the [limits calibra
 
 | Path | What it holds |
 | --- | --- |
-| [contracts/vault](contracts/vault) | The vault and share token: deposit and withdraw (`lib.rs`), plans and guardrails (`execution.rs`), Blend v2 (`blend.rs`), valuation (`pricing.rs`), pause and timelock (`governance.rs`), fees (`fees.rs`) |
+| [contracts/vault](contracts/vault) | The vault and share token: deposit and withdraw (`lib.rs`), plans and guardrails (`execution.rs`), Blend v2 (`blend.rs`), valuation (`pricing.rs`), pause and timelock (`governance.rs`), upgrade, lock and configuration (`upgrade.rs`), fees (`fees.rs`) |
 | [contracts/pricing](contracts/pricing) | Pricing provider that reads Reflector feeds |
 | [contracts/adapter](contracts/adapter) | DeFindex strategy adapter that mirrors the DeFindex strategy trait |
-| [deploy/testnet](deploy/testnet) | Testnet deployment manifest |
+| [deploy/testnet](deploy/testnet) | Testnet deployment manifests |
 | [docs/tranche-2/](docs/tranche-2/) | Tranche 2 records: stress matrix, limits calibration, alerts, runbook drills, mainnet checklist, NAV and latency evidence, quant code overview |
 | [docs/audits/](docs/audits/) | Security reviews: each finding with its response, and the full reports |
 | [docs/evidence/](docs/evidence/) | Transaction archive and its index, rebalance reconciliation, guard rejections, limits measurements, Tranche 1 records |
-| [docs/](docs/) | [Interfaces](docs/interfaces.md), [operations](docs/operations.md), [pricing](docs/pricing.md), Tranche 1 acceptance records ([vault](docs/acceptance.md), [pricing](docs/d3-acceptance.md)), [local network reproduction](docs/local-rpc.md) |
+| [docs/](docs/) | [Revision specification](docs/revision-specification.md), [interfaces](docs/interfaces.md), [operations](docs/operations.md), [pricing](docs/pricing.md), Tranche 1 acceptance records ([vault](docs/acceptance.md), [pricing](docs/d3-acceptance.md)), [local network reproduction](docs/local-rpc.md) |
 | [scripts/](scripts/) | Checks, WASM fetch, local node, testnet deployment and evidence recording |
-| [tools/](tools/) | Local test fixtures and a read-only network probe |
+| [tools/](tools/) | Local test fixtures, a read-only network probe and the resource measurement harness |
 | [vendor/defindex](vendor/defindex) | Pinned DeFindex source, built as the parent vault for the adapter tests |
 
 ## Build and test
@@ -121,8 +122,8 @@ sh scripts/check.sh
 ```
 
 The check runs format, clippy, the tests and the optimized build, enforces a 90% minimum production line coverage and refreshes the badge.
-On `master` it passes 68 tests: 53 for the vault (6 against the real Soroswap WASMs), 12 for the pricing provider and 3 for the adapter.
-Production line coverage is 95.31% (1,911 of 2,005 lines).
+At release `v0.2.0-rc.2` it passes 237 tests: 181 for the vault, 23 for the pricing provider and 33 for the adapter.
+Production line coverage is 97.84% (2,496 of 2,551 lines).
 
 To run the contracts on a local network, see [docs/local-rpc.md](docs/local-rpc.md).
 

@@ -291,7 +291,7 @@ The vault's codes are `Error` (`types.rs:25-48`): the 20 codes of the Tranche 2 
 | `Liquidity` | 9 | All from a withdraw or redeem (section 9.1): the amount is above spot USDC plus USDC collateral (refused before any pool call); the pool refuses the release, for any reason; with debt open, the state left has equity of zero or less, debt above `max_debt_bps` of equity, or health below `min_health_bps` |
 | `ExternalClaim` | 10 | The pool reports a position of the vault on a reserve outside `pool_assets`: `holdings` (`pricing.rs:104-114`); `redeem_in_kind` while any Blend supply, collateral or debt is open: `transferable` (`pricing.rs:164-172`). No longer raised by a withdraw because debt or collateral is open |
 | `CatchUp` | 11 | Unchanged: a priced call more than a year after the last fee settlement; `checkpoint_fees` clears it |
-| `Target` | 15 | At publication: the weight rules of section 6.3, the unchanged checks that bind a target to the vault, the network, the time, the equity, the supply and the holdings, and an epoch that is not above the stored target's. In `execute`: no stored target (section 4.3); a plan whose epoch or target hash is not the stored target's, or equity or supply more than 100 bps away from the target's; a distance that does not fall (section 6.6) |
+| `Target` | 15 | At publication: the weight rules of section 6.3, the unchanged checks that bind a target to the vault, the network, the time, the equity, the supply and the holdings (an epoch that is not above the stored target's raises `Replay`, not this code). In `execute`: no stored target (section 4.3); a plan whose epoch or target hash is not the stored target's, or equity or supply more than 100 bps away from the target's; a distance that does not fall (section 6.6) |
 | `Limit` | 17 | The window limits and `max_leg_bps`; a plan or an `unwind` with no action or more than eight; the cooldown, including a sum `last_execution + cooldown` that overflows; the spot floors of USDC and XLM in `execute` (section 6.2); the position checks of section 6.7 (the 40% cap on each Risk and XLM asset with `borrowing` on or off, a supply of an asset other than USDC, the yield cap, the debt bound, the health floor, the health ceiling, collateral without debt); in `unwind`: a position that grows, a call that reduces nothing, a buy-back above its bound, the recovery rule while limits stay breached (section 10.2); `recover_supply` and `repay` whose effect is not exactly a recovery or a repayment; `extend_ttl` with more than 16 owners or 16 spenders |
 | `BorrowingDisabled` | 19 | With `borrowing` off: a Collateral, Release or Borrow request, checked after the check that the leg names a pool asset and before the check of which asset it names (section 6.7); and the health read while debt is open. Section 9.1 states what this means for an exit |
 | `Rewards` | 20 | `claim_rewards` without a Reward asset: `claim_rewards` (`execution.rs:856-858`); `claim_rewards` when the amount the pool reports is negative or is not the rise of the vault's balance of the Reward asset. Not raised when a reward is pending (section 9.3); the configuration call and a migration read the holdings without this gate (section 7.2) |
@@ -307,7 +307,7 @@ Pricing errors have codes 1 to 11: `Error` (`pricing/types.rs:11-23`). Codes 1 t
 
 The mainnet limits of one transaction, read at ledger 65,910,352, are 400,000,000 instructions, 41,943,040 B of memory, 16,384 B of contract events, 400 footprint entries, 200 write entries, 132,096 B written and a transaction size of 132,096 B. The event limit counts the events that a transaction emits and the return value of its top-level call (stellar-docs, "Fees, Resource Limits, and Metering").
 
-**The simulation's memory allowance binds first.** A transaction is built from an RPC simulation, and the simulation has a memory allowance of its own, 83,886,080 B, twice the transaction limit. Every shape below uses a larger share of that allowance than of any mainnet limit.
+**The simulation's memory allowance binds first.** A transaction is built from an RPC simulation, and the simulation has a memory allowance of its own, 83,886,080 B, twice the transaction limit. What the simulation counts against that allowance is not the memory that the transaction is charged: on these shapes it is about four times larger (a withdraw from spot is charged 6.8 MB when applied and uses 22.9 MB of the allowance). Every shape below uses a larger share of that allowance than of any mainnet limit. Below, "the simulation's memory use" and "the allowance" mean this quantity; a memory figure with a share of the mainnet limit is the memory charged to the transaction.
 
 The result:
 
@@ -321,7 +321,7 @@ The result:
 
 Two facts about the figures:
 
-- Memory is a few percent higher when a transaction is applied than in its simulation. A shape near the memory limit can pass simulation and fail when applied.
+- The memory charged to a transaction is a few percent higher when it is applied than the figure that its simulation reports for it. A shape near the memory limit can pass simulation and fail when applied.
 - The event figure of a simulation leaves out the return value, which the limit counts. The applied figure is the one to cite for events.
 
 **The events added in release 2, measured.** Request 9 adds 660 B of events to a Repay: the pool's own event, 128 B, and the vault's type-9 `position` event, 532 B. An adapter `deposit` or `withdraw` event is 184 B and its `harvest` event 232 B; the adapter's `bind` event is 120 B and its `upgrade` event 124 B.
@@ -596,7 +596,7 @@ A layout conversion is not a write of this list: re-encoding the same values in 
 
 The lock covers every change of executable, because the only call site is inside `upgrade`; section 7.1 gives the condition at deployment on which this rests.
 
-**The vault's lock does not cover the pricing contract.** The vault does not read whether its pricing contract is locked, and its own `lock` does not check it. A locked vault whose pricing contract is not locked still has an NAV that the pricing authority can change by an upgrade (section 7.6). The lock runbook therefore locks both contracts in one step (D7-32), and the operations runbook says so (D7-27). A holder reads `locked()` on each of the two contracts.
+**The vault's lock does not cover the pricing contract.** The vault does not read whether its pricing contract is locked, and its own `lock` does not check it. A locked vault whose pricing contract is not locked still has an NAV that the pricing authority can change by an upgrade (section 7.6). The lock runbook therefore locks both contracts in one step (D7-32); [operations](operations.md) states that the provider is locked by its own `lock`. A holder reads `locked()` on each of the two contracts.
 
 ### 7.4 Configuration call
 
@@ -645,7 +645,7 @@ The adapter reads the vault's `authority()` and `locked()` (section 12.4), so it
 - It has no configuration call.
 - No function replaces the stored authority. A multisig is added to the same account, so the address stays (DT-13). A move to another wallet before the lock is made by a pricing upgrade whose migration writes the new address. The `migrate` of release 2 writes the configuration only, not the authority (`migrate` (`pricing/lib.rs:171-196`)).
 
-A move of the vault's admin by the timelocked role change does not move the pricing authority. The runbook pairs the two (D7-27).
+A move of the vault's admin by the timelocked role change does not move the pricing authority: the old admin key keeps the pricing contract's `upgrade`, `migrate` and `lock`. [Operations](operations.md#role-rotation-and-key-management) states it.
 
 **What the authority can do until the pricing lock.** The source mappings set the marks, and the marks set NAV. Until the pricing contract is locked, its authority can therefore change how every asset is priced, by an upgrade and its migration. DT-11 and T3-Q4 do not say what a pricing migration may write; the list above is confirmed by A163, and DT-28 added the authority address to it. The vault does not check that its pricing contract is locked (section 7.3).
 
@@ -681,6 +681,7 @@ A move of the vault's admin by the timelocked role change does not move the pric
 - One change can be pending at a time: `announce` reverts with `Timelock` while one is pending (`announce` (`governance.rs:24-26`)).
 - Only the guardian removes a pending change without applying it (`cancel` (`governance.rs:60-70`)).
 - `apply_change` needs the admin, after 34,560 ledgers, and for a role change also the new holder's authorization (`apply_change` (`governance.rs:71-116`)).
+- A fee change and Resume apply only with usable marks and positive equity (`Pricing`, `Insolvent`); a fee change also settles the fees first, so it reverts with `CatchUp` when they are more than a year behind. A role change needs none of these.
 
 It follows that a role change announced to an address that never signs can be removed only by the guardian. If the guardian cannot sign either, no fee change, role change or Resume can be made from then on. Withdrawals and `unwind` keep working, and so do deposits and `execute` unless the vault is paused. Before the lock an upgrade can repair such a block; after the lock nothing can. **Decided** (A188): the design is kept.
 
@@ -1001,6 +1002,8 @@ Used by the dashboard and the monitor (D9-12) and recomputed in the end-to-end v
 
 Interest earned on the collateral and on the yield supply is Blend accrual and is shown with the yield, not in the short leg.
 
+**A limit of this definition.** A filled liquidation auction lowers the vault's debt and its collateral, and the vault publishes no event for it. Over a range that holds a fill, the borrow-interest line counts the debt that the filler took as negative interest, and no line of the short leg shows the collateral given up. The per-share figure and the vault's PnL in USDC include the fill, because both come from equity. The short-leg lines of such a range are read together with the pool's own events.
+
 ## 14. Architecture items P2 to P9
 
 One entry per item. Each points to the sections that specify it and names its tasks.
@@ -1083,7 +1086,7 @@ Every A115–A123 change and every decided item of the revision, with the task t
 | T3-Q24 | Adapter without a parent; one-time binding | 12.1 | D7-11; (D7-16, D7-25) |
 | T3-Q30 | No request call; the Builder reports a failed withdraw | 9.2 | (D9-04, D7-24) |
 | DT-23, DT-30 | Fee ceilings 300 and 3,000 bps | 8 | D7-03; (D7-22) |
-| DT-28 | Pricing migration may write the authority; no replacement function | 7.6 | D7-03; tests D7-12 |
+| DT-28 | A pricing migration is allowed to write the authority, and no function replaces it; the `migrate` of release 2 writes the configuration only | 7.6 | D7-03; tests D7-12 |
 | DT-26 | A split leg across venues | 11 | D7-06; (D9-03) |
 | A113 | The valuation fix | 3.3, 3.4 | D7-05 |
 | A110, A112 | Keeper reserve; yield-limit tolerance | 6.4 | Rule already in the baseline; (D9-03, D9-04) |
@@ -1095,7 +1098,7 @@ Every A115–A123 change and every decided item of the revision, with the task t
 | A178 | A buy-back in `unwind` has a tolerance of `max_slippage_bps` above the shortfall and above the debt repaid | 10.2 | D7-10 |
 | A179 | The adapter's `withdraw` does not read `max_withdraw` and answers 412 for every contract error of the vault's withdraw; its re-entry guard stays | 12.5 | D7-11 |
 | A180 | A reducing leg (Withdraw, Release, Repay) may name any pool asset; the rule for a leg that opens is kept whole | 6.7 | D7-07 |
-| A183 | The adapter's `bind` and `upgrade` events and its `vault` and `parent` views; `max_withdraw` and `max_redeem` return 0 while the pool's oracle cannot be used with debt open | 9.2, 12.1, 12.3 | D7-08, D7-11 |
+| A183 (the points that changed code) | The adapter's `bind` and `upgrade` events and its `vault` and `parent` views; `max_withdraw` and `max_redeem` return 0 while the pool's oracle cannot be used with debt open | 9.2, 12.1, 12.3 | D7-08, D7-11 |
 | A185 | The converting migration from schema 1 may change `assets`, `pool` and `pool_assets` | 7.2 | D7-07; tests D7-12 |
 | A192 | The sum of the last execution's ledger and the cooldown is checked: an overflow reverts with `Limit` | 5.2 | Built in release 2, after the scan of D7-14 |
 
@@ -1117,10 +1120,10 @@ Decided items that change no contract code. Each is listed so that none is missi
 | T3-Q33 | The Etesia team's review before the deployment | — | No code task; (D7-14, D7-31) |
 | A181 | A plan whose only legs are Collateral or Release is not refused by a rule; the contract stays | 6.6 | No code task |
 | A182 | Debt and collateral are not tied to the target; the monitor compares the pool debt with the short of the published target | 6.7 | No code task; (D9-07) |
-| A183 | No cap on the loss of exempt unwinds; the monitor alerts on every `unwind` | 10.2 | No code task; (D9-07) |
+| A183 (the point that changed none) | No cap on the loss of exempt unwinds; the monitor alerts on every `unwind` | 10.2 | No code task; (D9-07) |
 | A184 | The DeFindex vault is created with a fee of 0 | 12.5 | No code task; (D7-24, D7-25) |
 | A186 | No contract change at the lowest XLM weight: exits wait there for the keeper, whose target keeps a margin under the debt bound | 9.2 | No code task; (D9-03, D9-07, D7-27) |
-| A187 | Three points of the design are kept: an exit carries no auction-deletion request; a reader takes a revert of `max_withdraw` as 0; `cooldown` has no upper bound, and the whole `Config` is read before `lock` | 10.3, 9.2, 4.2, 7.3 | No code task; (D9-04, D9-07, D7-24, D7-32) |
+| A187 | Three points of the design are kept: an exit carries no auction-deletion request, and the keeper sends a Repay when an auction lingers; a reader takes a revert of `max_withdraw` as 0; `cooldown` has no upper bound, and the whole `Config` is read before `lock` | 10.3, 9.2, 4.2, 7.3 | No code task; (D9-04, D9-07, D7-24, D7-32) |
 | A188 | One change is pending at a time and only the guardian cancels it: the design is kept | 8 | No code task; (D7-27) |
 | A217 | With `borrowing` off and a position open, an exit reverts with `BorrowingDisabled`, not with the `Liquidity` of S10; only storage written by release 1 could hold that state | 9.1 | No code task |
 

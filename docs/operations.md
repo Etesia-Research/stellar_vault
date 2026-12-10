@@ -1,12 +1,13 @@
 # Direct operations and recovery
 
-**Scope:** the contract behaviour stated on this page is that of release `v0.2.0-rc.2` (commit `7ad4226`); the local verification of 2026-09-18, the testnet manifest named below, the local archival drill, the rotation simulation and the testnet role accounts under Custody are records of the Tranche 2 code and its testnet vaults.
+**Scope:** the contract behaviour stated on this page is that of release `v0.2.0-rc.2` (commit `7ad4226`); the local verification of 2026-09-18, the testnet manifest named below, the local archival drill, the rotation simulation and the testnet role accounts under Custody are records of the Tranche 2 testnet vaults, which run commit `5807b85`, one rule (the yield-limit tolerance) before release `v0.1.0`.
 
 Local D2 contract behavior, verified 2026-09-18. Live identities and limits come
 from the deployment manifest; the testnet one is
 [`deploy/testnet/pre-2026-12-16-reset.json`](../deploy/testnet/pre-2026-12-16-reset.json)
-and its receipts are in the [receipt archive](evidence/t2-index.md). No Etesia keeper is required
-for the operations below. Use the [local RPC guide](local-rpc.md) to reproduce the
+and its receipts are in the [receipt archive](evidence/t2-index.md). A holder's own exits
+(`withdraw`, `redeem`, `redeem_in_kind`) need no Etesia keeper while fees are less than a year behind. The fee
+catch-up, `unwind`, `recover_supply`, `repay`, `claim_rewards` and `extend_ttl` need the executor. Use the [local RPC guide](local-rpc.md) to reproduce the
 fixture deployment; never use its price feeds or known keys on another network.
 
 ## Direct USDC exit
@@ -134,8 +135,8 @@ persistent balance. The three `stellar contract restore` forms above restored th
 and the balance read back unchanged. Since protocol 23 a simulated invocation also
 lists archived footprint entries for automatic restore, and the sending transaction
 restores them itself; the drill observed this as well. RPC 30 reports an archived
-entry with `liveUntilLedgerSeq` 0. The vault's own instance and balance keys are
-extended to 518,400 ledgers on every touch.
+entry with `liveUntilLedgerSeq` 0. The vault's own instance is
+extended to 518,400 ledgers on every state-changing call, and a balance key on every write; a read extends neither.
 
 ## Deployment
 
@@ -170,10 +171,10 @@ resource limits, and verify `config()` against the reviewed manifest before any
 deposit. Release `v0.2.0-rc.1` was deployed on testnet by
 `scripts/testnet-release.py`, which checks each downloaded asset against
 `deploy/releases/SHA256SUMS`, uploads it as it is, deploys by hash and compares
-`config()` with its input; the result is `deploy/testnet/t3-vault.json`. Release
-`v0.2.0-rc.2` is applied to that deployment by `scripts/testnet-release-2.py`, which
-upgrades the pricing provider and the vault to the release assets, checked against
-the same file, migrates the vault and deploys the DeFindex adapter. The
+`config()` with its input; the result is `deploy/testnet/t3-vault.json`. That manifest
+records release `v0.2.0-rc.1` and schema 1. `scripts/testnet-release-2.py` is the script for moving that
+deployment to release `v0.2.0-rc.2`: it upgrades the pricing provider and the vault to the release assets, checked
+against the same file, migrates the vault and deploys the DeFindex adapter. The
 earlier testnet vaults were deployed by `scripts/testnet-deploy.py vaults` from the
 optimized WASM built by `scripts/check.sh` ([local RPC guide](local-rpc.md)) into
 `deploy/testnet/pre-2026-12-16-reset.json`.
@@ -194,9 +195,13 @@ optimized WASM built by `scripts/check.sh` ([local RPC guide](local-rpc.md)) int
 | Holder or operator | Deposits, withdrawals and redemptions for its own shares | `lib.rs:144-147, 188-189, 662` |
 
 The guardian cannot unpause: `Resume` is an admin announcement that applies after
-the delay and only with positive equity (`governance.rs:97-102`). Pausing blocks
+the delay and only with positive equity (`governance.rs:97-102`). A fee change
+applies only with usable marks, positive equity and fees less than a year behind
+(`governance.rs:80-83`); a role change needs none of these. Pausing blocks
 issuance, `publish_target` and `execute`, not exits or recovery
-(`lib.rs:125-127`, `execution.rs:649-651, 676-678`). The executor chooses targets within the
+(`lib.rs:125-127`, `execution.rs:649-651, 676-678`): the executor's `unwind`,
+`recover_supply`, `repay`, `claim_rewards`, `collect_fees`, `checkpoint_fees` and
+`extend_ttl` run while the vault is paused. The executor chooses targets within the
 hard limits; the contract does not prove that it ran the quant model
 ([interfaces](interfaces.md)).
 
@@ -209,10 +214,17 @@ stores one pending change whose hash binds the network id, the vault, the curren
 (`governance.rs:44-48`, `types.rs:12`). `apply_change` requires the admin's
 authorization, checks the hash and the
 ledger, requires the new address's authorization, refuses the vault's own address,
-sets the role and increments `version` (`governance.rs:71-116`). A version bump
-makes any other announcement for the old version unappliable. While a change is
+sets the role and increments `version` (`governance.rs:71-116`). `apply_change`
+compares the stored hash with its argument and does not recompute it, so a raise of
+`version` by `configure` or a migration does not cancel a pending change. While a change is
 pending, `announce` fails `Timelock` (#18), so a pending `Resume` blocks a rotation
 until it is applied or cancelled.
+
+A change of the vault's admin does not move the pricing provider's authority, which
+is a separate address stored in the provider. The old admin key keeps the provider's
+`upgrade`, `migrate` and `lock` until the provider is locked. Release `v0.2.0-rc.2`
+has no call that replaces the authority: it moves only by a provider upgrade to code
+whose migration writes it (`contracts/pricing/src/lib.rs:171-196`).
 
 Rotation steps:
 
@@ -239,7 +251,7 @@ stellar contract invoke --id "$VAULT" --source "$NEW_KEY" --network "$NETWORK" -
 6. Read `config()` and `state()` back: the new address, `version` + 1, no pending
    change. Archive the receipts.
 7. Retire the old key. The old address loses vault authority at the apply ledger.
-   For the executor, switch the keeper's sealed `ETESIA_EXECUTOR_SECRET` in the same
+   For the executor, switch the keeper's executor secret in the same
    window; until then its `execute` fails authorization. Then move the old
    account's remaining XLM.
 
@@ -248,12 +260,18 @@ argument forms and failed `Timelock` (#18), as expected with `Resume` pending.
 
 **Compromise.** Until the lock, a stolen admin key can upgrade the vault and the
 adapter and change the vault's configuration directly, with no timelock and no
-guardian `cancel`. After the lock it can only announce and apply, so the guardian's `cancel`
-within the delay is the control. A stolen guardian key can pause and cancel every
+guardian `cancel`. At deployment the same key is the pricing provider's authority: until
+the provider's own lock it can replace the provider's code at once, and with it every
+mark and the vault's NAV, whether the vault is locked or not. After both locks it can only
+announce and apply, so the guardian's `cancel` within the delay is the control. A stolen guardian key can pause and cancel every
 announcement, including the guardian's own replacement, so it can hold the vault
 paused indefinitely; exits and recovery stay available, and the remedy is an
 upgrade while the vault is not locked, and a new deployment after the lock. A stolen executor key is bounded by the onchain limits; pause the vault,
-then rotate the executor. The D6-03 monitor does not alert on `pending_change()`,
+then rotate the executor. The pause stops its `publish_target` and `execute` only. Until the
+rotation applies, no earlier than 34,560 ledgers (two windows of 17,280), the key can still
+call `unwind`: unwinds that sell into USDC are bounded by each window's turnover and
+`max_loss_bps`, and buy-backs followed by their Repay are outside the window, each
+within `max_slippage_bps`, up to the debt. The D6-03 monitor does not alert on `pending_change()`,
 so the guardian's review in step 4 is manual.
 
 **Custody.** Each role is a Stellar account address. In Soroban authorization a
@@ -265,7 +283,6 @@ A master weight of 0 with too few other signers locks the account. The testnet r
 are single keys: on 2026-11-11 Horizon showed each role account with only its master
 key at weight 1 and thresholds 0/0/0. The admin `GAQKH3PL…DUVY` serves both vaults;
 the flagship executor `GDGCL46K…JT7N` and guardian `GCVI25VJ…FLPQ`, the guard
-executor `GDTIM3OL…3PR6` and guardian `GCHQQLF3…DTEH` are separate. Local keys live
-in the gitignored CLI config `.stellar/`; the keeper's executor secret is a sealed
-Railway variable. Multisig custody and an executor key held apart from the public
+executor `GDTIM3OL…3PR6` and guardian `GCHQQLF3…DTEH` are separate. Local keys are kept outside
+the repository; the keeper's executor secret is held in the keeper's deployment. Multisig custody and an executor key held apart from the public
 API process are mainnet readiness items.
