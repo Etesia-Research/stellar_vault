@@ -1,4 +1,5 @@
 use crate::{
+    blend::PoolClient,
     pricing,
     storage::{self, Key},
     types::*,
@@ -19,6 +20,13 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
         || new.fees != old.fees
     {
         panic_with_error!(e, Error::Invalid);
+    }
+    // With `borrowing` off a release and the health read refuse: it is not switched off with a position open.
+    if let (true, false, Some(pool)) = (old.borrowing, new.borrowing, &old.pool) {
+        let p = PoolClient::new(e, pool).get_positions(&e.current_contract_address());
+        if !p.collateral.is_empty() || !p.liabilities.is_empty() {
+            panic_with_error!(e, Error::Invalid);
+        }
     }
     if new.assets != old.assets || new.pool != old.pool || new.pool_assets != old.pool_assets {
         // Unclaimed rewards are not a position: they do not block a change.

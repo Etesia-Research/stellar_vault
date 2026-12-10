@@ -365,6 +365,10 @@ pub(crate) fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128, exi
     } else {
         amount
     };
+    // An open liquidation auction on the vault fails every submit; request 9 in the Repay's submit deletes it (10.3).
+    // The pool's read of an absent auction traps (pool/src/storage.rs:607-616), which a `try_` call returns. Made
+    // before the authorization below, which holds for the next call only.
+    let auction = kind == 5 && PoolClient::new(e, &pool).try_get_auction(&0, &this).is_ok();
     if kind == 0 || kind == 2 || kind == 5 {
         let transfer = amount;
         e.authorize_as_current_contract(vec![
@@ -379,14 +383,19 @@ pub(crate) fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128, exi
             }),
         ]);
     }
-    let requests = vec![
-        e,
-        Request {
-            request_type: kind,
+    let mut requests = vec![e];
+    if auction {
+        requests.push_back(Request {
+            request_type: 9,
             address: asset.clone(),
-            amount,
-        },
-    ];
+            amount: 0,
+        });
+    }
+    requests.push_back(Request {
+        request_type: kind,
+        address: asset.clone(),
+        amount,
+    });
     let result = if exit {
         match PoolClient::new(e, &pool).try_submit(&this, &this, &this, &requests) {
             Ok(Ok(p)) => p,
@@ -407,6 +416,19 @@ pub(crate) fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128, exi
     {
         panic_with_error!(e, Error::Invalid);
     }
+    if auction {
+        #[allow(deprecated)]
+        e.events().publish(
+            (symbol_short!("position"), 1u32),
+            (
+                9u32,
+                asset.clone(),
+                0i128,
+                before_positions.clone(),
+                result.clone(),
+            ),
+        );
+    }
     #[allow(deprecated)]
     e.events().publish(
         (symbol_short!("position"), 1u32),
@@ -414,7 +436,7 @@ pub(crate) fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128, exi
     );
 }
 #[inline(never)]
-fn limits(e: &Env, before: i128, after: i128, turnover: i128) {
+fn limits(e: &Env, before: i128, after: i128, turnover: i128, counted: bool) {
     let c = storage::config(e);
     let mut s = storage::state(e);
     if e.ledger().sequence() - s.window_ledger >= 17_280 {
@@ -423,13 +445,15 @@ fn limits(e: &Env, before: i128, after: i128, turnover: i128) {
         s.turnover = 0;
         s.loss = 0;
     }
-    s.turnover = add(e, s.turnover, turnover);
-    s.loss = add(e, s.loss, (before - after).max(0));
-    let base = s.window_equity.min(before);
-    if s.turnover > mul_div(e, base, i128::from(c.max_turnover_bps), BPS, false)
-        || s.loss > mul_div(e, base, i128::from(c.max_loss_bps), BPS, false)
-    {
-        panic_with_error!(e, Error::Limit);
+    if counted {
+        s.turnover = add(e, s.turnover, turnover);
+        s.loss = add(e, s.loss, (before - after).max(0));
+        let base = s.window_equity.min(before);
+        if s.turnover > mul_div(e, base, i128::from(c.max_turnover_bps), BPS, false)
+            || s.loss > mul_div(e, base, i128::from(c.max_loss_bps), BPS, false)
+        {
+            panic_with_error!(e, Error::Limit);
+        }
     }
     s.last_execution = e.ledger().sequence();
     s.nonce = s
@@ -716,7 +740,7 @@ impl Vault {
             withdraw_only,
             collateralizes,
         );
-        limits(&e, before, after, turnover);
+        limits(&e, before, after, turnover, true);
         #[allow(deprecated)]
         e.events().publish(
             (symbol_short!("plan"), 1u32),
@@ -766,7 +790,13 @@ impl Vault {
             panic_with_error!(&e, Error::Limit);
         }
         check_recovery(&e, &mut prices, before, after, &old, &new, old_health);
-        limits(&e, before, after, turnover);
+        // Only Repay, Release and buy-back legs: outside the window's turnover and loss (10.2).
+        let usdc = storage::config(&e).usdc;
+        let counted = actions.iter().any(|a| match a {
+            Action::Swap(s) => s.token_out == usdc,
+            a => !matches!(a, Action::Repay(..) | Action::Release(..)),
+        });
+        limits(&e, before, after, turnover, counted);
         #[allow(deprecated)]
         e.events()
             .publish((symbol_short!("unwind"), 1u32), (nonce, before, after));

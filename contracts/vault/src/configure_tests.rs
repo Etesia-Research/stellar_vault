@@ -466,6 +466,56 @@ fn one_configure_removes_an_asset_together_with_the_aqua_pools_entry_that_names_
 }
 
 #[test]
+fn borrowing_is_not_switched_off_while_collateral_or_debt_is_open() {
+    // On the pool double, so that debt can stand alone: collateral on USDC (index 0), debt on XLM (index 1).
+    let open = SEED_ASSETS / 10;
+    for (supply, collateral, debt, refused) in [
+        (0, open, 0, true),
+        (0, 0, open, true),
+        (0, open, open, true),
+        (open, 0, 0, false),
+        (0, 0, 0, false),
+    ] {
+        for migration in [false, true] {
+            let f = Fixture::new(true, true);
+            let c = f.client();
+            f.positions(supply, collateral, debt);
+            // Read in the vault's storage: the views revert while a migration is pending.
+            let stored = || {
+                f.e.as_contract(&f.vault, || {
+                    (crate::storage::config(&f.e), crate::storage::state(&f.e))
+                })
+            };
+            let (on, state) = stored();
+            let mut off = on.clone();
+            off.borrowing = false;
+            let r = if migration {
+                set_schema(&f, 0);
+                migrate(&f, &off)
+            } else {
+                configure(&f, &off)
+            };
+            let case = (supply, collateral, debt, migration);
+            if refused {
+                assert_eq!(r, Err(Error::Invalid.into()), "{case:?}");
+                assert_eq!(stored(), (on, state), "{case:?}");
+            } else {
+                assert_eq!(r, Ok(()), "{case:?}");
+                assert_eq!(c.config(), off, "{case:?}");
+            }
+        }
+    }
+    // `borrowing` true to true, with collateral and debt open: applies, and reads no position.
+    let f = Fixture::new(true, true);
+    f.positions(0, open, open);
+    let mut config = f.client().config();
+    config.max_slippage_bps = 50;
+    assert_eq!(configure(&f, &config), Ok(()));
+    assert!(crate::testutils::invoked(&f.e, &f.pool).is_empty());
+    assert_eq!(f.client().config(), config);
+}
+
+#[test]
 fn a_pending_reward_does_not_block_configure_or_migrate() {
     use crate::testutils::{ReserveEmissionData, UserEmissionData};
     let f = Fixture::new(true, false);

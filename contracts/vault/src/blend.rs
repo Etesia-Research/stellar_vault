@@ -1,5 +1,5 @@
 // Wire types from Blend v2 ba22b487; see docs/interfaces.md.
-use soroban_sdk::{contractclient, contracttype, Address, Env, Map, Vec};
+use soroban_sdk::{contractclient, contracttype, Address, Env, Map, Val, Vec};
 
 #[contracttype]
 #[derive(Clone, Debug)]
@@ -77,6 +77,8 @@ pub trait Pool {
         requests: Vec<Request>,
     ) -> Positions;
     fn claim(e: Env, from: Address, reserve_token_ids: Vec<u32>, to: Address) -> i128;
+    /// Not decoded: only whether the call succeeds is read.
+    fn get_auction(e: Env, auction_type: u32, user: Address) -> Val;
 }
 
 #[contracttype]

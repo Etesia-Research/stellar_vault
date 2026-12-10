@@ -744,6 +744,8 @@ mod tests;
 #[cfg(any(test, feature = "testutils"))]
 pub mod testutils;
 #[cfg(test)]
+mod unwind_tests;
+#[cfg(test)]
 mod upgrade_tests;
 #[cfg(test)]
 mod valuation_tests;
