@@ -99,6 +99,7 @@ pub(super) fn calls(
         ("locked", none()),
         ("schema_version", none()),
         ("authority", none()),
+        ("executor", none()),
         ("publish_target", (f.target(0),).into_val(e)),
         ("execute", (plan,).into_val(e)),
         ("unwind", (actions, 0u64, u64::MAX).into_val(e)),

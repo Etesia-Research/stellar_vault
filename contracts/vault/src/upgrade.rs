@@ -133,4 +133,8 @@ impl Vault {
     pub fn authority(e: Env) -> Address {
         storage::admin(&e)
     }
+    pub fn executor(e: Env) -> Address {
+        storage::ready(&e);
+        storage::config(&e).executor
+    }
 }
