@@ -914,23 +914,42 @@ class Run:
         return size
 
     def flatten_whole(self):
-        """As specified: the buy-back the least USDC whose fill covers the shortfall read just before, Repay all, Release
-        all. A buy-back may buy at most the shortfall and the Repay of the whole debt needs it all, so this passes only
-        if the fill equals the shortfall at the ledger it applies in."""
-        size = self.flatten_sizing('unwind-flatten-soroswap', lambda x: x, cover=True)
+        """As specified: the buy-back, Repay all, Release all. The buy-back is the least USDC whose fill reaches the middle
+        of the range the build admits, shortfall + tolerance(shortfall) // 2, with tolerance(x) = floor(x x
+        max_slippage_bps / 10,000) (design-stage-2.md 3.4; the build before it admits the shortfall alone, so there the
+        tolerance read is applied to nothing: the run `flatten` sized at the shortfall)."""
+        bps = self.config['max_slippage_bps']
+        size = self.flatten_sizing('unwind-flatten-soroswap', lambda x: x + x * bps // 10_000 // 2, cover=True)
+        tol = size['shortfall_xlm'] * bps // 10_000
+        size.update(max_slippage_bps=bps, tolerance_xlm=tol, range_xlm=[size['shortfall_xlm'], size['shortfall_xlm'] + tol])
         t = self.tokens
         legs = [self.swap('soroswap', 'USDC', 'XLM', size['buy_back_usdc']), {'Repay': [t['XLM'], str(size['xlm_debt'] * 101 // 100)]},
                 {'Release': [t['USDC'], str(size['usdc_collateral'] * 101 // 100)]}]
         try:
-            return self.unwind('unwind-flatten-soroswap', legs, expect_error=True,
-                               note='as specified: buy-back of the whole shortfall, Repay all, Release all (sent only if the simulation passes)')
+            rec = self.unwind('unwind-flatten-soroswap', legs, expect_error=True,
+                              note='as specified: buy-back of the whole shortfall, Repay all, Release all (sent only if the simulation passes)')
         except RuleRevert as e:
             size['applied_error'] = str(e)
             print('  applied and failed:', e, flush=True)
+            return
+        receipt = (rec.get('applied') or {}).get('receipt')
+        if receipt and receipt['status'] == 'SUCCESS':
+            tx = self.n.rpc('getTransaction', hash=receipt['hash'], xdrFormat='json')
+            repay = [e for e in _events(tx) if e['topics'][:1] == [{'symbol': 'repay'}]]
+            repaid = int(repay[0]['data']['vec'][0]['i128'])         # the pool's repay event: underlying repaid, d-tokens burned
+            spot_before, after = rec['state_before']['holdings']['XLM']['spot'], rec['state_after']['holdings']
+            size.update(applied_ledger=receipt['ledger'], pool_repay_events=repay, debt_at_applied_ledger=repaid,
+                        xlm_received=after['XLM']['spot'] - spot_before + repaid, xlm_spot_left=after['XLM']['spot'],
+                        state_after={k: after[k] for k in ('XLM', 'USDC')}, health_after=rec['state_after']['health'])
+            print('  flatten applied', {k: size[k] for k in ('debt_at_applied_ledger', 'xlm_received', 'xlm_spot_left')}, flush=True)
+        return rec
 
     def flatten_residual(self):
         """The same legs with the buy-back 1 XLM short of the shortfall, the Repay exactly the XLM bought, and the
-        collateral released down to 10 USDC (the pool's min_collateral is 5)."""
+        collateral released down to 10 USDC (the pool's min_collateral is 5). Skipped when the whole flatten left no debt."""
+        if self.positions()[0] == 0:
+            print('  no debt left: unwind-flatten-residual skipped', flush=True)
+            return
         size = self.flatten_sizing('unwind-flatten-residual', lambda x: x - S, cover=False)
         t = self.tokens
         legs = [self.swap('soroswap', 'USDC', 'XLM', size['buy_back_usdc']), {'Repay': [t['XLM'], str(size['buy_back_xlm_expected'])]},
