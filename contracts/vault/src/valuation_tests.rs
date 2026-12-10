@@ -3,7 +3,7 @@ use crate::{
     testutils::{invoked, Fixture},
     types::*,
 };
-use soroban_sdk::{vec, Address, TryFromVal, Val};
+use soroban_sdk::{token::TokenClient, vec, Address, TryFromVal, Val};
 
 /// A vault holding the four kinds of the launch list, with the pool positions given (USDC supply and collateral, XLM
 /// debt), and every auth mocked.
@@ -76,7 +76,7 @@ fn views(f: &Fixture) {
 
 #[test]
 fn each_asset_is_marked_at_most_once_per_entry_point_call() {
-    // Supply, collateral and debt: every entry point but the exits, which refuse while collateral or debt is open.
+    // Supply, collateral and debt: every entry point, the exits paid from spot.
     let f = book(SEED_ASSETS / 10, SEED_ASSETS / 2, SEED_ASSETS / 10);
     let c = f.client();
     let e = &f.e;
@@ -88,8 +88,12 @@ fn each_asset_is_marked_at_most_once_per_entry_point_call() {
         .any(|h| h.supply > 0 && h.collateral > 0));
     assert!(c.holdings().iter().any(|h| h.debt > 0));
     views(&f);
-    assert_eq!(c.max_withdraw(&f.user), 0);
+    assert!(c.max_redeem(&f.user) > 0);
     let amount = SEED_ASSETS / 100;
+    c.withdraw(&amount, &f.user, &f.user, &f.user);
+    marked_once(&f, &held, "withdraw, debt open");
+    c.redeem(&amount, &f.user, &f.user, &f.user);
+    marked_once(&f, &held, "redeem, debt open");
     c.deposit(&amount, &f.user, &f.user, &f.user);
     marked_once(&f, &held, "deposit");
     c.mint(&amount, &f.user, &f.user, &f.user);
@@ -117,7 +121,7 @@ fn each_asset_is_marked_at_most_once_per_entry_point_call() {
     c.publish_target(&f.target(0));
     marked_once(&f, &held, "publish_target");
 
-    // Supply only: the exits, and `max_withdraw` and `max_redeem` past their debt check.
+    // Supply only: the exits without debt.
     let f = book(SEED_ASSETS / 10, 0, 0);
     let c = f.client();
     let held = held_assets(&f);
@@ -128,6 +132,23 @@ fn each_asset_is_marked_at_most_once_per_entry_point_call() {
     marked_once(&f, &held, "withdraw");
     c.redeem(&amount, &f.user, &f.user, &f.user);
     marked_once(&f, &held, "redeem");
+
+    // Debt open and spot short of the payout: the exits release collateral.
+    let f = book(SEED_ASSETS / 10, SEED_ASSETS / 2, SEED_ASSETS / 10);
+    let c = f.client();
+    let held = held_assets(&f);
+    let collateral = |f: &Fixture| {
+        let h = f.client().holdings();
+        h.iter().find(|h| h.asset == f.usdc).unwrap().collateral
+    };
+    let before = collateral(&f);
+    TokenClient::new(&f.e, &f.usdc).burn(&f.vault, &(c.liquid_assets() - amount / 2));
+    c.withdraw(&amount, &f.user, &f.user, &f.user);
+    marked_once(&f, &held, "withdraw with a release");
+    assert_eq!(collateral(&f), before - amount / 2);
+    c.redeem(&(amount * SHARE_MULTIPLIER), &f.user, &f.user, &f.user);
+    marked_once(&f, &held, "redeem with a release");
+    assert!(collateral(&f) < before - amount / 2);
 
     // No position: the in-kind exit.
     let f = book(0, 0, 0);
@@ -181,4 +202,74 @@ fn each_asset_is_marked_at_most_once_per_entry_point_call() {
     c.unwind(&actions, &1, &u64::MAX);
     marked_once(&f, &held, "unwind");
     assert!(c.holdings().iter().all(|h| h.debt == 0));
+}
+
+#[test]
+fn a_pending_reward_leaves_every_valuation_answering_and_the_other_reverts_stay() {
+    use crate::{
+        blend::Positions,
+        testutils::{ReserveEmissionData, UserEmissionData},
+    };
+    use soroban_sdk::{map, symbol_short};
+    let f = book(SEED_ASSETS / 10, SEED_ASSETS / 2, SEED_ASSETS / 10);
+    let (e, c) = (&f.e, f.client());
+    let amount = SEED_ASSETS / 100;
+    let answers = || {
+        (
+            c.holdings(),
+            c.total_assets(),
+            c.convert_to_shares(&amount),
+            c.convert_to_assets(&amount),
+            c.preview_deposit(&amount),
+            c.preview_mint(&amount),
+            c.preview_withdraw(&amount),
+            c.preview_redeem(&amount),
+            c.max_deposit(&f.user),
+            c.max_mint(&f.user),
+            c.max_withdraw(&f.user),
+            c.max_redeem(&f.user),
+        )
+    };
+    let before = answers();
+    // BLND accrued and accruing on the USDC b-tokens (reserve token 1) and the XLM d-tokens (reserve token 2).
+    e.as_contract(&f.pool, || {
+        for id in [1u32, 2] {
+            e.storage().instance().set(
+                &(symbol_short!("emission"), id),
+                &ReserveEmissionData {
+                    expiration: e.ledger().timestamp() + 100,
+                    eps: 100_000_000,
+                    index: 1_000_000_000_000_000,
+                    last_time: e.ledger().timestamp() - 1,
+                },
+            );
+            e.storage().persistent().set(
+                &(f.vault.clone(), id),
+                &UserEmissionData {
+                    index: 0,
+                    accrued: 1,
+                },
+            );
+        }
+    });
+    assert_eq!(answers(), before);
+    // With the reward still pending: a stale mark, a position outside `pool_assets` and non-positive equity revert as
+    // before.
+    f.mark(&f.xlm, PRICE_SCALE, false);
+    assert_eq!(c.try_total_assets(), Err(Ok(Error::Pricing.into())));
+    f.mark(&f.xlm, PRICE_SCALE, true);
+    let outside = Positions {
+        supply: map![e],
+        collateral: map![e, (3u32, 1i128)],
+        liabilities: map![e],
+    };
+    e.as_contract(&f.pool, || e.storage().persistent().set(&f.vault, &outside));
+    assert_eq!(c.try_holdings(), Err(Ok(Error::ExternalClaim.into())));
+    assert_eq!(c.try_total_assets(), Err(Ok(Error::ExternalClaim.into())));
+    f.positions(0, 0, SEED_ASSETS * 10);
+    assert_eq!(
+        c.try_preview_deposit(&amount),
+        Err(Ok(Error::Insolvent.into()))
+    );
+    assert_eq!(c.max_withdraw(&f.user), 0);
 }

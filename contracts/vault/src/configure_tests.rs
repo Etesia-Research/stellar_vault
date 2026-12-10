@@ -466,7 +466,7 @@ fn one_configure_removes_an_asset_together_with_the_aqua_pools_entry_that_names_
 
 #[test]
 fn a_pending_reward_does_not_block_configure_or_migrate() {
-    use crate::blend::{ReserveEmissionData, UserEmissionData};
+    use crate::testutils::{ReserveEmissionData, UserEmissionData};
     let f = Fixture::new(true, false);
     let (e, c) = (&f.e, f.client());
     // A supply position on USDC with an unclaimed reward on it, as in the reward test of `tests.rs`.
@@ -489,7 +489,7 @@ fn a_pending_reward_does_not_block_configure_or_migrate() {
             },
         );
     });
-    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
+    let total = c.total_assets();
     // The position still refuses a change of its pool, as `Invalid` and not as `Rewards`.
     let old = c.config();
     for new in pool_changes(&f, &f.usdc) {
@@ -504,7 +504,7 @@ fn a_pending_reward_does_not_block_configure_or_migrate() {
     set_schema(&f, 0);
     assert_eq!(migrate(&f, &shrunk), Ok(()));
     assert_eq!(c.config(), shrunk);
-    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
+    assert_eq!(c.total_assets(), total);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 extern crate std;
 use crate::{blend::*, types::*, Vault, VaultClient};
 use soroban_sdk::{
-    contract, contractimpl, map, symbol_short,
+    contract, contractimpl, contracttype, map, panic_with_error, symbol_short,
     testutils::{
         Address as _, AuthorizedFunction, AuthorizedInvocation, Ledger, MockAuth, MockAuthInvoke,
     },
@@ -32,8 +32,70 @@ impl OracleFixture {
         })
     }
 }
+// Blend's emission records, which the vault no longer reads: the double still serves them.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct ReserveEmissionData {
+    pub expiration: u64,
+    pub eps: u64,
+    pub index: i128,
+    pub last_time: u64,
+}
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct UserEmissionData {
+    pub index: i128,
+    pub accrued: i128,
+}
+/// The pinned pool's refusals that the double models, with its error codes (pool/src/errors.rs).
+pub const INVALID_HF: u32 = 1205;
+pub const INVALID_UTIL_RATE: u32 = 1207;
+pub const MIN_COLLATERAL_NOT_MET: u32 = 1224;
 #[contract]
 pub struct PoolFixture;
+impl PoolFixture {
+    fn value(e: &Env, key: (Symbol, Address), default: i128) -> i128 {
+        e.storage().instance().get(&key).unwrap_or(default)
+    }
+    /// After a collateral withdrawal by a user with liabilities, the pool's health check
+    /// (pool/src/pool/submit.rs:186-195, health_factor.rs), on the oracle's `lastprice` with a scalar of 10^7.
+    fn check_health(e: &Env, p: &Positions) {
+        use crate::math::mul_div;
+        if p.liabilities.is_empty() {
+            return;
+        }
+        let config = Self::get_config(e.clone());
+        let oracle = HealthOracleClient::new(e, &config.oracle);
+        let (mut collateral, mut liability) = (0, 0);
+        for (i, asset) in Self::get_reserve_list(e.clone()).iter().enumerate() {
+            let b = p.collateral.get(i as u32).unwrap_or(0);
+            let d = p.liabilities.get(i as u32).unwrap_or(0);
+            if b == 0 && d == 0 {
+                continue;
+            }
+            let r = Self::get_reserve(e.clone(), asset.clone());
+            let price = oracle
+                .lastprice(&OracleAsset::Stellar(asset))
+                .unwrap()
+                .price;
+            let b = mul_div(e, b, r.data.b_rate, PRICE_SCALE, false);
+            let b = mul_div(e, b, i128::from(r.config.c_factor), 10_000_000, false);
+            collateral += mul_div(e, price, b, r.scalar, false);
+            let d = mul_div(e, d, r.data.d_rate, PRICE_SCALE, true);
+            let d = mul_div(e, d, 10_000_000, i128::from(r.config.l_factor), true);
+            liability += mul_div(e, price, d, r.scalar, true);
+        }
+        if mul_div(e, collateral, 10_000_000, liability, false) < 10_000_100 {
+            panic_with_error!(e, soroban_sdk::Error::from_contract_error(INVALID_HF));
+        }
+        if collateral < config.min_collateral {
+            panic_with_error!(
+                e,
+                soroban_sdk::Error::from_contract_error(MIN_COLLATERAL_NOT_MET)
+            );
+        }
+    }
+}
 #[contractimpl]
 impl PoolFixture {
     pub fn __constructor(e: Env, assets: Vec<Address>, oracle: Address) {
@@ -51,7 +113,11 @@ impl PoolFixture {
                 .instance()
                 .get(&symbol_short!("oracle"))
                 .unwrap(),
-            min_collateral: 1,
+            min_collateral: e
+                .storage()
+                .instance()
+                .get(&symbol_short!("mincoll"))
+                .unwrap_or(1),
             bstop_rate: 0,
             status: 0,
             max_positions: 7,
@@ -77,12 +143,13 @@ impl PoolFixture {
             .get(&(symbol_short!("drate"), asset.clone()))
             .unwrap_or(PRICE_SCALE);
         Reserve {
-            asset,
+            asset: asset.clone(),
             scalar: 10_000_000,
             config: ReserveConfig {
                 index,
                 decimals: 7,
-                c_factor: 8_000_000,
+                c_factor: Self::value(&e, (symbol_short!("cfactor"), asset.clone()), 8_000_000)
+                    as u32,
                 l_factor: 8_000_000,
                 util: 7_500_000,
                 max_util: 9_500_000,
@@ -98,8 +165,16 @@ impl PoolFixture {
                 b_rate,
                 d_rate,
                 ir_mod: 10_000_000,
-                b_supply: 100_000_000_000,
-                d_supply: 50_000_000_000,
+                b_supply: Self::value(
+                    &e,
+                    (symbol_short!("bsupply"), asset.clone()),
+                    100_000_000_000,
+                ),
+                d_supply: Self::value(
+                    &e,
+                    (symbol_short!("dsupply"), asset.clone()),
+                    50_000_000_000,
+                ),
                 backstop_credit: 0,
                 last_time: e.ledger().timestamp(),
             },
@@ -164,6 +239,7 @@ impl PoolFixture {
             .get(&symbol_short!("frozen"))
             .unwrap_or(false));
         let mut p = Self::get_positions(e.clone(), from.clone());
+        let mut released = false;
         for r in requests.iter() {
             let reserve = Self::get_reserve(e.clone(), r.address.clone());
             let i = reserve.config.index;
@@ -199,11 +275,48 @@ impl PoolFixture {
             } else {
                 map.set(i, next);
             }
+            // b-tokens are minted and burnt on the reserve's supply; a collateral withdrawal must leave its utilisation
+            // below 100% (pool/src/pool/actions.rs:379, reserve.rs:113-140).
+            if r.request_type <= 3 {
+                let b_supply = reserve.data.b_supply
+                    + if r.request_type % 2 == 0 {
+                        shares
+                    } else {
+                        -shares
+                    };
+                e.storage()
+                    .instance()
+                    .set(&(symbol_short!("bsupply"), r.address.clone()), &b_supply);
+                let supply =
+                    crate::math::mul_div(&e, b_supply, reserve.data.b_rate, PRICE_SCALE, false);
+                let liabilities = crate::math::mul_div(
+                    &e,
+                    reserve.data.d_supply,
+                    reserve.data.d_rate,
+                    PRICE_SCALE,
+                    true,
+                );
+                if r.request_type == 3
+                    && liabilities > 0
+                    && (liabilities >= supply
+                        || crate::math::mul_div(&e, liabilities, 10_000_000, supply, true)
+                            >= 10_000_000)
+                {
+                    panic_with_error!(
+                        &e,
+                        soroban_sdk::Error::from_contract_error(INVALID_UTIL_RATE)
+                    );
+                }
+                released |= r.request_type == 3;
+            }
             if matches!(r.request_type, 0 | 2 | 5) {
                 token.transfer(&spender, e.current_contract_address(), &amount);
             } else {
                 token.transfer(&e.current_contract_address(), &to, &amount);
             }
+        }
+        if released {
+            Self::check_health(&e, &p);
         }
         e.storage().persistent().set(&from, &p);
         p

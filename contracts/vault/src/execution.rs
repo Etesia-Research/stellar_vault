@@ -50,7 +50,13 @@ fn holdings_hash(e: &Env) -> BytesN<32> {
 }
 
 #[inline(never)]
-fn mark_value(e: &Env, prices: &mut Prices, address: &Address, amount: i128, ceil: bool) -> i128 {
+pub(crate) fn mark_value(
+    e: &Env,
+    prices: &mut Prices,
+    address: &Address,
+    amount: i128,
+    ceil: bool,
+) -> i128 {
     if amount == 0 {
         return 0;
     }
@@ -294,8 +300,9 @@ fn swap(e: &Env, prices: &mut Prices, s: &Swap) -> i128 {
     }
     value
 }
+/// One pool request. In a withdraw (`exit`), a refusal by the pool, for any reason, is `Liquidity` (S10).
 #[inline(never)]
-fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128) {
+pub(crate) fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128, exit: bool) {
     let c = storage::config(e);
     positive(e, amount);
     if !c.pool_assets.contains(asset.clone()) {
@@ -372,19 +379,22 @@ fn pool_action(e: &Env, kind: u32, asset: &Address, amount: i128) {
             }),
         ]);
     }
-    let result = PoolClient::new(e, &pool).submit(
-        &this,
-        &this,
-        &this,
-        &vec![
-            e,
-            Request {
-                request_type: kind,
-                address: asset.clone(),
-                amount,
-            },
-        ],
-    );
+    let requests = vec![
+        e,
+        Request {
+            request_type: kind,
+            address: asset.clone(),
+            amount,
+        },
+    ];
+    let result = if exit {
+        match PoolClient::new(e, &pool).try_submit(&this, &this, &this, &requests) {
+            Ok(Ok(p)) => p,
+            _ => panic_with_error!(e, Error::Liquidity),
+        }
+    } else {
+        PoolClient::new(e, &pool).submit(&this, &this, &this, &requests)
+    };
     let after = pricing::spot(e, asset);
     let delta = if matches!(kind, 0 | 2 | 5) {
         before - after
@@ -446,7 +456,7 @@ fn run(
         let value = match action {
             Action::Swap(s) => {
                 let repayment = if recovery && s.token_out != c.usdc {
-                    let h = pricing::holdings(e, true)
+                    let h = pricing::holdings(e)
                         .iter()
                         .find(|h| h.asset == s.token_out)
                         .unwrap_or_else(|| panic_with_error!(e, Error::Invalid));
@@ -482,7 +492,7 @@ fn run(
                     panic_with_error!(e, Error::Paused);
                 }
                 let value = mark_value(e, prices, &asset, amount, true);
-                pool_action(e, kind, &asset, amount);
+                pool_action(e, kind, &asset, amount, false);
                 value
             }
         };
@@ -631,7 +641,7 @@ impl Vault {
         let c = storage::config(&e);
         c.executor.require_auth();
         let mut prices = Prices::new(&e);
-        let old = pricing::holdings(&e, true);
+        let old = pricing::holdings(&e);
         let before = pricing::equity_of(&e, &mut prices, &old)
             .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, before);
@@ -664,7 +674,7 @@ impl Vault {
         }
         let old_distance = distance(&e, &mut prices, &target, before, &old);
         let (turnover, _) = run(&e, &mut prices, &plan.actions, false, before);
-        let new = pricing::holdings(&e, true);
+        let new = pricing::holdings(&e);
         let after = pricing::equity_of(&e, &mut prices, &new)
             .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, after);
@@ -724,7 +734,7 @@ impl Vault {
             panic_with_error!(&e, Error::Expired);
         }
         let mut prices = Prices::new(&e);
-        let old = pricing::holdings(&e, true);
+        let old = pricing::holdings(&e);
         let before = pricing::equity_of(&e, &mut prices, &old)
             .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, before);
@@ -732,7 +742,7 @@ impl Vault {
         let cash = pricing::spot(&e, &storage::config(&e).usdc);
         let old_health = blend::health(&e);
         let (turnover, purchases) = run(&e, &mut prices, &actions, true, before);
-        let new = pricing::holdings(&e, true);
+        let new = pricing::holdings(&e);
         let after = pricing::equity_of(&e, &mut prices, &new)
             .unwrap_or_else(|err| panic_with_error!(&e, err));
         positive(&e, after);
@@ -766,9 +776,9 @@ impl Vault {
         storage::enter(&e);
         storage::config(&e).executor.require_auth();
         // Exact underlying recovery needs no market price and grants no trading authority.
-        let before = pricing::holdings(&e, true);
-        pool_action(&e, 1, &asset, amount);
-        let after = pricing::holdings(&e, true);
+        let before = pricing::holdings(&e);
+        pool_action(&e, 1, &asset, amount, false);
+        let after = pricing::holdings(&e);
         let i = before.iter().position(|h| h.asset == asset).unwrap() as u32;
         let b = before.get(i).unwrap();
         let a = after.get(i).unwrap();
@@ -785,9 +795,9 @@ impl Vault {
     pub fn repay(e: Env, asset: Address, amount: i128) {
         storage::enter(&e);
         storage::config(&e).executor.require_auth();
-        let before = pricing::holdings(&e, true);
-        pool_action(&e, 5, &asset, amount);
-        let after = pricing::holdings(&e, true);
+        let before = pricing::holdings(&e);
+        pool_action(&e, 5, &asset, amount, false);
+        let after = pricing::holdings(&e);
         let i = before.iter().position(|h| h.asset == asset).unwrap() as u32;
         let b = before.get(i).unwrap();
         let a = after.get(i).unwrap();

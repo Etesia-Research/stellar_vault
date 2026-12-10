@@ -751,8 +751,8 @@ fn guardian_cancel_and_mature_resume() {
 }
 
 #[test]
-fn material_rewards_block_priced_flows_until_claimed_and_held_rewards_count_once() {
-    use crate::blend::{ReserveEmissionData, UserEmissionData};
+fn a_pending_reward_does_not_block_priced_flows_and_held_rewards_count_once() {
+    use crate::testutils::{ReserveEmissionData, UserEmissionData};
     let f = Fixture::new(true, false);
     let c = f.client();
     let e = &f.e;
@@ -775,30 +775,10 @@ fn material_rewards_block_priced_flows_until_claimed_and_held_rewards_count_once
             },
         );
     });
-    assert_eq!(c.try_total_assets(), Err(Ok(Error::Rewards.into())));
+    assert_eq!(c.total_assets(), SEED_ASSETS * 11 / 10);
     assert!(c
         .try_redeem_in_kind(&1, &f.user, &f.user, &vec![e, 0, 0, 0, 0], &u64::MAX)
         .is_err());
-    // A zero-claim entitlement uses the same checked projection, without recognizing forecast yield.
-    e.as_contract(&f.pool, || {
-        e.storage().instance().set(
-            &(symbol_short!("emission"), 1u32),
-            &ReserveEmissionData {
-                expiration: e.ledger().timestamp(),
-                eps: 0,
-                index: 0,
-                last_time: e.ledger().timestamp(),
-            },
-        );
-        e.storage().persistent().set(
-            &(f.vault.clone(), 1u32),
-            &UserEmissionData {
-                index: 0,
-                accrued: 0,
-            },
-        );
-    });
-    assert_eq!(c.total_assets(), SEED_ASSETS * 11 / 10);
     e.as_contract(&f.vault, || {
         let mut cfg = crate::storage::config(e);
         let i = cfg.assets.iter().position(|a| a.address == f.risk).unwrap() as u32;
@@ -1605,7 +1585,8 @@ fn recovery_rejects_deleveraging_that_worsens_pool_health() {
     let f = Fixture::new(true, true);
     let e = &f.e;
     let c = f.client();
-    f.positions(0, SEED_ASSETS, SEED_ASSETS);
+    // Health 1.152, then 1.138 after the legs: above the pool's own floor of 1.00001, below `min_health_bps`.
+    f.positions(0, SEED_ASSETS * 9 / 5, SEED_ASSETS);
     let before = c.holdings();
     let state = c.state();
     let actions = vec![

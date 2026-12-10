@@ -22,7 +22,7 @@ fn rewrite(e: &Env, old: &Config, new: &Config) {
     }
     if new.assets != old.assets || new.pool != old.pool || new.pool_assets != old.pool_assets {
         // Unclaimed rewards are not a position: they do not block a change.
-        for h in pricing::holdings(e, false).iter() {
+        for h in pricing::holdings(e).iter() {
             let kept = new.assets.iter().any(|a| a.address == h.asset);
             let pooled = new.pool == old.pool && new.pool_assets.contains(&h.asset);
             if (!kept && h.spot != 0)
