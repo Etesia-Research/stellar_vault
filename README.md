@@ -59,10 +59,12 @@ To read one:
 | --- | --- |
 | Etesia vault, also the share token | [CB2GDECXYRZGSMTVUEKDLWMP2PTPJK6HCM6EDR5Y5TNMD37KJQBE4ZG5](https://stellar.expert/explorer/public/contract/CB2GDECXYRZGSMTVUEKDLWMP2PTPJK6HCM6EDR5Y5TNMD37KJQBE4ZG5) |
 | Etesia pricing provider, reads Reflector | [CBVO4MAQ5S6K2OVQ3X66SZ2TIMUSGDWLNQENVR626HZDXKERMER5JDZ4](https://stellar.expert/explorer/public/contract/CBVO4MAQ5S6K2OVQ3X66SZ2TIMUSGDWLNQENVR626HZDXKERMER5JDZ4) |
+| Etesia DeFindex adapter | [CBOB6WJI6TTMWBMTPIGSK5LW2AX3MWBEZB2AIWJ3ZALQSEESMJDHWNP7](https://stellar.expert/explorer/public/contract/CBOB6WJI6TTMWBMTPIGSK5LW2AX3MWBEZB2AIWJ3ZALQSEESMJDHWNP7) |
+| DeFindex vault from the official factory, with the adapter as its strategy | [CAH4SJIEOTW4CSEECZ5OTPFAMQH2PT4JNGKZI6Z7RO3YSXIW6RACASHV](https://stellar.expert/explorer/public/contract/CAH4SJIEOTW4CSEECZ5OTPFAMQH2PT4JNGKZI6Z7RO3YSXIW6RACASHV) |
 
-The external audit of the Etesia contracts is underway. The vault and its pricing contract are upgradable under an Etesia cold wallet; the lock is pending ([notice to depositors](docs/depositor-notice.md)).
+The external audit of the Etesia contracts is underway. The vault, its pricing contract and its DeFindex adapter are upgradable under an Etesia cold wallet; the lock is pending. The DeFindex vault's Manager can replace that vault's code. The [notice to depositors](docs/depositor-notice.md) is for everyone who holds shares of the Etesia vault, directly or through the DeFindex vault.
 
-Both contracts run release [v0.2.0-rc.4](https://github.com/Etesia-Research/stellar_vault/releases/tag/v0.2.0-rc.4). Their ids, roles, limits and code hashes are in the [deployment manifest](deploy/mainnet/manifest.json); the hashes read on chain are in the [deployment evidence](docs/evidence/t3-d7-22-mainnet-deployment.md).
+The Etesia contracts run release [v0.2.0-rc.4](https://github.com/Etesia-Research/stellar_vault/releases/tag/v0.2.0-rc.4). Their ids, roles, limits and code hashes are in the [deployment manifest](deploy/mainnet/manifest.json); the hashes read on chain are in the [deployment evidence](docs/evidence/t3-d7-22-mainnet-deployment.md) and the [DeFindex evidence](docs/evidence/t3-d7-25-mainnet-defindex.md).
 
 ## Testnet deployment
 
