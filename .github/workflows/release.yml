@@ -17,6 +17,12 @@ jobs:
     runs-on: ubuntu-24.04  # x86_64: the build image is pinned to its linux/amd64 digest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with:
+          fetch-depth: 0  # the history and origin/master, for the check below
+      - name: Check that the tagged commit is on master
+        run: |
+          git merge-base --is-ancestor HEAD origin/master ||
+            { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not an ancestor of origin/master"; exit 1; }
       - uses: stellar/stellar-cli@f2a7b74175c34585f3b30a1abf42a2d41cbcc390  # v30.0.1
         with:
           version: '30.0.1'

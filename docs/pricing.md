@@ -139,5 +139,31 @@ Reflector is the single price source. There is no second-source or TWAP check:
 a stale-but-within-age or wrong Reflector price flows straight into vault
 accounting, bounded only by per-leg `max_age` and the vault's `max_price_age`.
 The measured stale-mark entry/exit profit in [acceptance](d3-acceptance.md) needs
-an approved mitigation or economic risk decision before activation. No emergency
+an approved mitigation or economic risk decision before activation: the decision
+is the [economic risk decision](#economic-risk-decision) below. No emergency
 stale-price override is added.
+
+## Economic risk decision
+
+Risk. The vault prices a deposit and an exit at the Reflector mark. Reflector publishes a price each 300 seconds, so the mark can be behind the market. An account that deposits before a mark rises, and exits after it, takes a part of the gain of the other holders. A holder that exits before a mark falls leaves a part of the loss to the holders that stay. The test `feed_update_timing_exposes_residual_stale_mark_arbitrage` shows the gain.
+
+Size. One mark update changes the equity E by dE. An account that deposited D before this update gains D * dE / (E + D), before fees. This gain is always below dE. The account cannot take more than the equity change of the mark updates between its deposit and its exit.
+
+Decision. The team accepts this risk with no contract change until the lock. Before lock, the team adds a contract control by upgrade, or writes this decision again for the locked contract.
+
+Reasons.
+
+1. One event is limited to the equity change of one mark update.
+2. The vault is upgradable until the lock. An entry and exit fee, a settlement delay or a deposit limit can be added by upgrade.
+3. Each of these controls has a cost for every depositor. The choice between them uses the result of the external audit.
+
+Controls.
+
+- In place: the vault refuses a mark that is older than `max_price_age`, and the provider refuses a feed price that is older than `max_age`.
+- In place: `redeem_in_kind` fails while the vault has a Blend position.
+- In place: a USDC exit pays from spot USDC and from releasable collateral only.
+- In place: the guardian pause stops deposits.
+- At deployment: `max_price_age` and each `max_age` have the smallest value that the measured feed ages permit.
+- At deployment: the monitor reports each account that exits less than 3,600 seconds after its deposit.
+
+Review. The team reads this decision again in three cases: the external audit report arrives, the monitor reports an exit of this type with a gain, or the team prepares lock.
