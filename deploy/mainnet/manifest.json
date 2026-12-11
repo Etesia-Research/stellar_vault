@@ -1,0 +1,325 @@
+{
+  "label": "Mainnet manifest for task D7-22. Its values are approved by the user; the release's commit and hashes and the operations account are still to be entered. Not a deployment or activation record: no transaction was signed to produce it and nothing is deployed. A null is a value that is not known yet.",
+  "status": "values approved, not deployed",
+  "network_epoch": "mainnet",
+  "passphrase": "Public Global Stellar Network ; September 2015",
+  "release": {
+    "tag": "v0.2.0-rc.4",
+    "commit": null,
+    "wasm": {
+      "etesia-vault.wasm": null,
+      "etesia-pricing.wasm": null
+    },
+    "note": "release 3: release 2 (v0.2.0-rc.2, 7ad4226) with the seed constant lowered to 1 USDC; the commit and the hashes are entered from deploy/releases/SHA256SUMS when the release exists"
+  },
+  "aggregator": "CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4",
+  "aggregator_config": {
+    "admin": "GAYID3HFPR7XC7CIOYOEVEHZ6A2MDEYIUEA4BAWAB2OBSSYHQHRIPPER",
+    "aqua_router": "CBQDHNBFBZYE4MKPWBSJOPIYLW4SFSXAXUTSXJN76GNKYVYPCKWC6QUK",
+    "min_partner_bps": 25,
+    "paused": false,
+    "pend_admin": null,
+    "protocol_bps": 10,
+    "soroswap_router": "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH",
+    "treasury": "CCIGFRCEKN33YOGN37URMPPCWLJ43U2BXNHCLKH7LKUXJJAUTJMFVASK"
+  },
+  "assets": [
+    {
+      "address": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+      "decimals": 7,
+      "kind": "Xlm",
+      "symbol": "XLM",
+      "classic": "native"
+    },
+    {
+      "address": "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK",
+      "decimals": 7,
+      "kind": "Risk",
+      "symbol": "AQUA",
+      "classic": "AQUA:GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA"
+    },
+    {
+      "address": "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR",
+      "decimals": 7,
+      "kind": "Reserve",
+      "symbol": "USTRY",
+      "classic": "USTRY:GCRYUGD5NVARGXT56XEZI5CIFCQETYHAPQQTHO2O3IQZTHDH4LATMYWC"
+    },
+    {
+      "address": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "decimals": 7,
+      "kind": "Settlement",
+      "symbol": "USDC",
+      "classic": "USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+    }
+  ],
+  "provider": {
+    "id": null,
+    "authority": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64",
+    "locked": false,
+    "schema_version": 1,
+    "salt": "a00d4bcb8624f7d8d443bba8adbc6a40caa89e430557671ede70f52ea9e19ce9",
+    "config": {
+      "sources": [
+        {
+          "asset": "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR",
+          "numerator": {
+            "asset": {
+              "Stellar": "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR"
+            },
+            "base": {
+              "Stellar": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+            },
+            "contract": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+            "decimals": 14,
+            "resolution": 300,
+            "max_age": 600
+          },
+          "denominator": []
+        },
+        {
+          "asset": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+          "numerator": {
+            "asset": {
+              "Stellar": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA"
+            },
+            "base": {
+              "Stellar": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+            },
+            "contract": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+            "decimals": 14,
+            "resolution": 300,
+            "max_age": 600
+          },
+          "denominator": []
+        },
+        {
+          "asset": "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK",
+          "numerator": {
+            "asset": {
+              "Stellar": "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK"
+            },
+            "base": {
+              "Stellar": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+            },
+            "contract": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+            "decimals": 14,
+            "resolution": 300,
+            "max_age": 600
+          },
+          "denominator": []
+        }
+      ],
+      "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+    },
+    "feed": {
+      "contract": "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M",
+      "code_hash": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+      "version": 7,
+      "base": {
+        "Stellar": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+      },
+      "decimals": 14,
+      "resolution": 300,
+      "reread": "XLM, AQUA and USTRY are listed, answer lastprice and have a price in each of the last 256 rounds (ledger 65910373)",
+      "asset_expiration_utc": "2027-01-27T04:35:36Z for XLM, AQUA and USTRY (instance key `expiration`, getter `expires`); see the fact sheet, Reflector"
+    }
+  },
+  "vaults": {
+    "flagship": {
+      "id": null,
+      "ledger": null,
+      "locked": false,
+      "schema_version": 2,
+      "salt": "6bb733f265390452bc8da41028d772914fab3ebd94f75d4055127d3cfc73ce6c",
+      "assets": [
+        {
+          "address": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+          "decimals": 7,
+          "kind": "Xlm"
+        },
+        {
+          "address": "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK",
+          "decimals": 7,
+          "kind": "Risk"
+        },
+        {
+          "address": "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR",
+          "decimals": 7,
+          "kind": "Reserve"
+        },
+        {
+          "address": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+          "decimals": 7,
+          "kind": "Settlement"
+        }
+      ],
+      "usdc": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "oracle": "CBVO4MAQ5S6K2OVQ3X66SZ2TIMUSGDWLNQENVR626HZDXKERMER5JDZ4",
+      "router": "CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4",
+      "route_contracts": [
+        "CCR2CH4GQVCZHG7CHFVMNANCK45CU5DVKXZIIITDZQAU3CEJZ7RQH2MQ",
+        "CDIXSYDR7S5OLT56JM7G5Y5LHH6NEFINZOE2YG2TJEXHHYWKLV3FDCCU"
+      ],
+      "aqua_pools": [
+        [
+          [
+            "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+            "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+          ],
+          "b2e02fcfca6c96f8ad5cbd84e7784a777b36d9c96a2459402c4f458462aab7f0"
+        ],
+        [
+          [
+            "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK",
+            "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+          ],
+          "9ac7a9cde23ac2ada11105eeaa42e43c2ea8332ca0aa8f41f58d7160274d718e"
+        ],
+        [
+          [
+            "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR",
+            "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+          ],
+          "9ac7a9cde23ac2ada11105eeaa42e43c2ea8332ca0aa8f41f58d7160274d718e"
+        ]
+      ],
+      "pool": "CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO",
+      "pool_assets": [
+        "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+        "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA"
+      ],
+      "admin": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64",
+      "executor": "GCUSBEZLNSZFIPX76VYFMXK7RWDCQS52ZWNSJPMOQFQVJOCBTVSF4PQ2",
+      "guardian": "GBVPDT7H6MA65BGVZIEQ3HQYJG7KYGQXTMU2KWCYBTWGGOFD76GTR5MO",
+      "fees": {
+        "management_bps": 200,
+        "performance_bps": 2000,
+        "recipient": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64"
+      },
+      "borrowing": true,
+      "max_price_age": 600,
+      "max_slippage_bps": 100,
+      "max_leg_bps": 1000,
+      "max_turnover_bps": 3000,
+      "max_loss_bps": 50,
+      "cooldown": 60,
+      "max_debt_bps": 550,
+      "min_health_bps": 12500,
+      "max_health_bps": 17500
+    }
+  },
+  "uploader": null,
+  "seed": {
+    "usdc": 1,
+    "payer": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64"
+  },
+  "test_short": {
+    "label": "values for the test short of task D9-13",
+    "size_bps_of_equity": 200,
+    "etesia_deposit_usdc": 500,
+    "withdraw_while_short_usdc": 5,
+    "depositor": null
+  },
+  "blend": {
+    "pool": "CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO",
+    "name": "Fixed v2.1",
+    "status": 0,
+    "pool_assets": [
+      "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA"
+    ],
+    "oracle": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
+    "oracle_note": "Blend oracle-aggregator v2.0.0 over the Reflector external feed CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN; base USD, 7 decimals, max_age 900 s",
+    "backstop": "CCS4AZ5ORM6VLLPJTJUFRNXWBMHOO3L5WHHRPL2ZMILE35ZDMQFHOQMJ",
+    "admin": "CDGQFAOSQXRZEEVAXL4CIWNJZJINYOHYRGFRUCWSNIMW2LBOVLUC3CPK",
+    "admin_note": "pool-status-admin contract: it can call set_status and accept_admin only",
+    "config": {
+      "bstop_rate": 2000000,
+      "max_positions": 6,
+      "min_collateral": "50000000"
+    },
+    "reserves": {
+      "USDC": {
+        "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+        "config": {
+          "c_factor": 9500000,
+          "decimals": 7,
+          "enabled": true,
+          "index": 1,
+          "l_factor": 9500000,
+          "max_util": 9000000,
+          "r_base": 300000,
+          "r_one": 400000,
+          "r_three": 50000000,
+          "r_two": 1200000,
+          "reactivity": 20,
+          "supply_cap": "10000000000000000",
+          "util": 8000000
+        }
+      },
+      "XLM": {
+        "asset": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+        "config": {
+          "c_factor": 7500000,
+          "decimals": 7,
+          "enabled": true,
+          "index": 0,
+          "l_factor": 7500000,
+          "max_util": 7000000,
+          "r_base": 100000,
+          "r_one": 300000,
+          "r_three": 50000000,
+          "r_two": 3000000,
+          "reactivity": 50,
+          "supply_cap": "100000000000000000",
+          "util": 4000000
+        }
+      }
+    },
+    "emissions": "none on USDC supply (token 3) or XLM liabilities (token 0) at ledger 65910620; live on XLM supply (1), USDC liabilities (2) and EURC liabilities (4)",
+    "amounts_note": "reserve amounts are observations and are not kept here: root repository, doc/t3-sessions/handoff-19/depth/04-blend-pool.json (ledgers 65942293 to 65942294)"
+  },
+  "defindex": {
+    "factory": "CDKFHFJIET3A73A2YN4KV7NSV32S6YGQMUFH3DNJXLBWL4SKEGVRNFKI",
+    "vault_wasm_hash": "ae3409a4090bc087b86b4e9b444d2b8017ccd97b90b069d44d005ab9f8e1468b",
+    "defindex_fee_bps_of_vault_fee": 5000,
+    "ledger": 65910343,
+    "note": "the DeFindex vault is created at D7-25, after the test short is closed"
+  },
+  "code": {
+    "CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4": "72138d720c2d89831906a5f6e88dcf832abda02125fa32e9f0ebf1714041901f",
+    "CBQDHNBFBZYE4MKPWBSJOPIYLW4SFSXAXUTSXJN76GNKYVYPCKWC6QUK": "b369fb31aea78d4bae7678405b1b46fe6349ea1b9997cf643fb23ffe72865442",
+    "CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE": "ba2e2579b70bb3bf1df0ce47908b4c490bb17a926d3836fd5fc033e598b556b5",
+    "CD3KRKGDRVWPXVB3VXLUMQKMX6XZ6Q2H334IVZD4XXNAMKSRVQL5GLYF": "9f94c577ea24c2f71cbb0c964c9c9d321e02448d1fe946020afb18974b1c2602",
+    "CCR2CH4GQVCZHG7CHFVMNANCK45CU5DVKXZIIITDZQAU3CEJZ7RQH2MQ": "003710b383f9da7d650a7f719a7be479110266427817ebbed61d924505fcd7c7",
+    "CASYAKK3SHDN6S2E6IUOBVRXT3KKPVQCVQO4GNBDTVE6XZQQMW4UMIHE": "d735c3395f59510172cf5cf838823a1389b97cfec6bf24e580e9bd77d2b3e687",
+    "CAG5LRYQ5JVEUI5TEID72EYOVX44TTUJT5BQR2J6J77FH65PCCFAJDDH": "4c3db3ebd2d6a2ab23de1f622eaabb39501539b4611b68622ec4e47f76c4ba07",
+    "CDIXSYDR7S5OLT56JM7G5Y5LHH6NEFINZOE2YG2TJEXHHYWKLV3FDCCU": "18051456816b66f12e773a56f77c5794fac1b1fb7ab6e22d4fad5a412770f73e",
+    "CCX2TYR4AQTPPMTZOIMP3YIBHAYLLSTXVP47PAGTL753PCQFSKV32MIA": "ba2e2579b70bb3bf1df0ce47908b4c490bb17a926d3836fd5fc033e598b556b5",
+    "CA6GAFOJCW4MGQQBUCQUSA3CLIH25G4SNKB2JHYKZCVWZTNW5VXMSC4O": "ba2e2579b70bb3bf1df0ce47908b4c490bb17a926d3836fd5fc033e598b556b5",
+    "CCY2PXGMKNQHO7WNYXEWX76L2C5BH3JUW3RCATGUYKY7QQTRILBZIFWV": "ba2e2579b70bb3bf1df0ce47908b4c490bb17a926d3836fd5fc033e598b556b5",
+    "CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+    "CCS4AZ5ORM6VLLPJTJUFRNXWBMHOO3L5WHHRPL2ZMILE35ZDMQFHOQMJ": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2",
+    "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS": "41df04894bf2d8291492326f7a6ab9c90a90cc9828e31990ce8aeeab42680bfd",
+    "CDGQFAOSQXRZEEVAXL4CIWNJZJINYOHYRGFRUCWSNIMW2LBOVLUC3CPK": "3dcd913e4583eb1bf5cf5dc0de197c5a77d944057cc7b4d7faf0379c2cb1b348",
+    "CALI2BYU2JE6WVRUFYTS6MSBNEHGJ35P4AVCZYF3B6QOE3QKOB2PLE6M": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+    "CAFJZQWSED6YAWZU3GWRTOCNPPCGBN32L7QV43XX5LZLFTK6JLN34DLN": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+    "CDKFHFJIET3A73A2YN4KV7NSV32S6YGQMUFH3DNJXLBWL4SKEGVRNFKI": "b0fe36b2b294d0af86846ccc4036279418907b60f6f74dae752847ae9d3bca0e",
+    "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75": "stellar-asset",
+    "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA": "stellar-asset",
+    "CAUIKL3IYGMERDRUN6YSCLWVAKIFG5Q4YJHUKM4S4NJZQIA3BAS6OJPK": "stellar-asset",
+    "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR": "stellar-asset"
+  },
+  "open": [
+    "release.commit and release.wasm: from brief 36",
+    "provider.id, vaults.flagship.id, vaults.flagship.ledger and their code entries: written at the deployment",
+    "uploader and test_short.depositor: the Etesia operations account that sends the two uploads, deposits and withdraws"
+  ],
+  "read_ledgers": {
+    "first": 65942288,
+    "last": 65942372,
+    "note": "the repeat of the fact sheet reads for this manifest: root repository, doc/t3-sessions/handoff-19/depth/"
+  },
+  "limits": "limits-v2 as approved (root repository, doc/d8-09-limits-v2.md): the deployment values equal it, so the configuration call of task D7-30 is not needed"
+}

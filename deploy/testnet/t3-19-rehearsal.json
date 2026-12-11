@@ -1,0 +1,257 @@
+{
+  "label": "Testnet rehearsal of the mainnet deployment of task D7-22 (signing procedure, step 2): the mainnet manifest's shape and limits on the testnet stack of deploy/testnet/t3-vault-r2-short.json and t3-stack.json, with the cold wallet as admin, authority, fee recipient, seed payer and deployer. Not a deployment record. A null is a value that is not known yet.",
+  "status": "proposed",
+  "network_epoch": "t3-19-rehearsal",
+  "passphrase": "Test SDF Network ; September 2015",
+  "release": {
+    "tag": "v0.2.0-rc.4",
+    "commit": null,
+    "wasm": {
+      "etesia-vault.wasm": null,
+      "etesia-pricing.wasm": null
+    },
+    "note": "release 3: release 2 (v0.2.0-rc.2, 7ad4226) with the seed constant lowered to 1 USDC; the commit and the hashes are entered from deploy/releases/SHA256SUMS when the release exists"
+  },
+  "aggregator": "CCRVMFYFWL4P62SIZ5XJEOMN24GWC2PMLOYBZSDO2HIMPXY4JTLUZVCL",
+  "aggregator_config": {
+    "admin": "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
+    "aqua_router": "CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD",
+    "min_partner_bps": 25,
+    "paused": false,
+    "pend_admin": null,
+    "protocol_bps": 10,
+    "soroswap_router": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+    "treasury": "GB4QNF6OLNA2FV4EJHFWYCP7KNDDCO5Y72G4QCY5WJM6PZ23GSHH3OER"
+  },
+  "assets": [
+    {
+      "address": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "decimals": 7,
+      "kind": "Settlement",
+      "symbol": "USDC",
+      "classic": "USDC:GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56"
+    },
+    {
+      "address": "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN",
+      "decimals": 7,
+      "kind": "Risk",
+      "symbol": "tAQUA",
+      "classic": "tAQUA:GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R"
+    },
+    {
+      "address": "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7",
+      "decimals": 7,
+      "kind": "Reserve",
+      "symbol": "tRESERVE",
+      "classic": "tRESERVE:GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R"
+    },
+    {
+      "address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "decimals": 7,
+      "kind": "Xlm",
+      "symbol": "XLM",
+      "classic": "native"
+    }
+  ],
+  "provider": {
+    "id": null,
+    "authority": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64",
+    "locked": false,
+    "schema_version": 1,
+    "salt": "7407b03c69b5ad4aa84cd80990297001725e791db084a2500b283857ceaabc28",
+    "config": {
+      "sources": [
+        {
+          "asset": "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN",
+          "denominator": [],
+          "numerator": {
+            "asset": {
+              "Stellar": "CDJF2JQINO7WRFXB2AAHLONFDPPI4M3W2UM5THGQQ7JMJDIEJYC4CMPG"
+            },
+            "base": {
+              "Stellar": "CA2E53VHFZ6YSWQIEIPBXJQGT6VW3VKWWZO555XKRQXYJ63GEBJJGHY7"
+            },
+            "contract": "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP",
+            "decimals": 14,
+            "max_age": 3600,
+            "resolution": 300
+          }
+        },
+        {
+          "asset": "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7",
+          "denominator": [
+            {
+              "asset": {
+                "Other": "USDC"
+              },
+              "base": {
+                "Other": "USD"
+              },
+              "contract": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+              "decimals": 14,
+              "max_age": 3600,
+              "resolution": 300
+            }
+          ],
+          "numerator": {
+            "asset": {
+              "Other": "USDC"
+            },
+            "base": {
+              "Other": "USD"
+            },
+            "contract": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+            "decimals": 14,
+            "max_age": 3600,
+            "resolution": 300
+          }
+        },
+        {
+          "asset": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+          "denominator": [
+            {
+              "asset": {
+                "Other": "USDC"
+              },
+              "base": {
+                "Other": "USD"
+              },
+              "contract": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+              "decimals": 14,
+              "max_age": 3600,
+              "resolution": 300
+            }
+          ],
+          "numerator": {
+            "asset": {
+              "Other": "XLM"
+            },
+            "base": {
+              "Other": "USD"
+            },
+            "contract": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+            "decimals": 14,
+            "max_age": 3600,
+            "resolution": 300
+          }
+        }
+      ],
+      "usdc": "CA2E53VHFZ6YSWQIEIPBXJQGT6VW3VKWWZO555XKRQXYJ63GEBJJGHY7"
+    }
+  },
+  "vaults": {
+    "flagship": {
+      "id": null,
+      "ledger": null,
+      "locked": false,
+      "schema_version": 2,
+      "salt": "afac4f53f973f92475c97e260761b98edafaf12e6d0c5e50f6eb4d40a8c04d10",
+      "assets": [
+        {
+          "address": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+          "decimals": 7,
+          "kind": "Settlement"
+        },
+        {
+          "address": "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN",
+          "decimals": 7,
+          "kind": "Risk"
+        },
+        {
+          "address": "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7",
+          "decimals": 7,
+          "kind": "Reserve"
+        },
+        {
+          "address": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+          "decimals": 7,
+          "kind": "Xlm"
+        }
+      ],
+      "usdc": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "oracle": "CC4MRPYSNMNTDUU4ACDLSGUZ23VYKWFOLUQ2VL4X36QODH5JN2OCJ5PC",
+      "router": "CCRVMFYFWL4P62SIZ5XJEOMN24GWC2PMLOYBZSDO2HIMPXY4JTLUZVCL",
+      "route_contracts": [
+        "CBR76WMT6J733CCVBP23M2EL5QGP5HXLPEFNFZGZ7IB6QHOJAHP7YM3V",
+        "CC47HAL6FXYPVBQ6LIHKDZFVYS7XJW3N6TGRAZJSXOB2URUDTOY555UA",
+        "CAFMOVOMZ2ODRTTWUTFIUI63GAKQT3CTXWJ6PE5UT75IUCJVLHSHRSND",
+        "CDZCJMSAVQLKB3JF76LRGAGIOI4GA2W6XVBCWMWLN6J7UV5Z6NF5GDYU"
+      ],
+      "aqua_pools": [
+        [
+          [
+            "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+            "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+          ],
+          "9ac7a9cde23ac2ada11105eeaa42e43c2ea8332ca0aa8f41f58d7160274d718e"
+        ],
+        [
+          [
+            "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+            "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+          ],
+          "b2e02fcfca6c96f8ad5cbd84e7784a777b36d9c96a2459402c4f458462aab7f0"
+        ]
+      ],
+      "pool": "CDWFAZ3ATRBZJ6XUPYTQDIJQH5GNKTURFDZCDF6YYTZYJVOCTNXXBBTZ",
+      "pool_assets": [
+        "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+        "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+      ],
+      "admin": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64",
+      "executor": "GDGCL46KVU6FR2BU32PUGS7KBQCE6U4375JCR7NHU3PMX5K3O7VXJT7N",
+      "guardian": "GCVI25VJYHIDZYGUW62ZCH6N2NWUVJGSCPLJP6UV2MMM5BVYBFVUFLPQ",
+      "fees": {
+        "management_bps": 200,
+        "performance_bps": 2000,
+        "recipient": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64"
+      },
+      "borrowing": true,
+      "max_price_age": 3600,
+      "max_slippage_bps": 100,
+      "max_leg_bps": 1000,
+      "max_turnover_bps": 3000,
+      "max_loss_bps": 50,
+      "cooldown": 60,
+      "max_debt_bps": 550,
+      "min_health_bps": 12500,
+      "max_health_bps": 17500
+    }
+  },
+  "uploader": null,
+  "seed": {
+    "usdc": 1,
+    "payer": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64"
+  },
+  "blend": {
+    "pool": "CDWFAZ3ATRBZJ6XUPYTQDIJQH5GNKTURFDZCDF6YYTZYJVOCTNXXBBTZ",
+    "name": "Etesia testnet",
+    "pool_assets": [
+      "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU",
+      "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+    ],
+    "oracle": "CCYUQMEPMAOB46XCE635LFCR62LAHAUAW2ZD45HCNF53DL3TD6FZPO75",
+    "backstop": "CDR2NCOG3JDG3HQBK4UUQITOTG4VW2ODZ5MAUNYGXVB6L7QYDH5OV7IZ"
+  },
+  "code": {
+    "CCRVMFYFWL4P62SIZ5XJEOMN24GWC2PMLOYBZSDO2HIMPXY4JTLUZVCL": "72138d720c2d89831906a5f6e88dcf832abda02125fa32e9f0ebf1714041901f",
+    "CBR76WMT6J733CCVBP23M2EL5QGP5HXLPEFNFZGZ7IB6QHOJAHP7YM3V": "8447525edd62f72ffaf52136358034657ea0511a8fec1cd0ebde649f86cca464",
+    "CC47HAL6FXYPVBQ6LIHKDZFVYS7XJW3N6TGRAZJSXOB2URUDTOY555UA": "8447525edd62f72ffaf52136358034657ea0511a8fec1cd0ebde649f86cca464",
+    "CAFMOVOMZ2ODRTTWUTFIUI63GAKQT3CTXWJ6PE5UT75IUCJVLHSHRSND": "8447525edd62f72ffaf52136358034657ea0511a8fec1cd0ebde649f86cca464",
+    "CDZCJMSAVQLKB3JF76LRGAGIOI4GA2W6XVBCWMWLN6J7UV5Z6NF5GDYU": "d735c3395f59510172cf5cf838823a1389b97cfec6bf24e580e9bd77d2b3e687",
+    "CDWFAZ3ATRBZJ6XUPYTQDIJQH5GNKTURFDZCDF6YYTZYJVOCTNXXBBTZ": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+    "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+    "CAVLP5DH2GJPZMVO7IJY4CVOD5MWEFTJFVPD2YY2FQXOQHRGHK4D6HLP": "25fc306065cbb9b05461db78ec259802cb916053ba5b3ab911b0a72dd1a81439",
+    "CBCFTQSPDBAIZ6R6PJQKSQWKNKWH2QIV3I4J72SHWBIK3ADRRAM5A6GD": "d60eac1cfc21f1172a6151341c201b7ba56741387ab2eebc222149672d029cc0",
+    "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU": "stellar-asset",
+    "CBZQQZDBYHMJ4MNETOHCEE25P67WVWSZRJOMTGYXS7PCUPCPYCCVCORN": "stellar-asset",
+    "CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7": "stellar-asset",
+    "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC": "stellar-asset"
+  },
+  "code_ledger": 6191450,
+  "open": [
+    "release.commit and release.wasm: release v0.2.0-rc.4 is not built yet",
+    "provider.id, vaults.flagship.id and vaults.flagship.ledger: written at the rehearsal",
+    "uploader: the testnet account that sends the two uploads"
+  ]
+}
