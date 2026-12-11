@@ -4,13 +4,14 @@ This document specifies the Tranche 3 revision of the three Etesia contracts as 
 
 ## 1. How to read it
 
-**The code described.** Every statement about the code describes release 2: commit `7ad4226`, tag `v0.2.0-rc.2`, storage schema 2. Two earlier states are named where a rule changed:
+**The code described.** Every statement about the code describes release 2: commit `7ad4226`, tag `v0.2.0-rc.2`, storage schema 2. Two earlier states and one later release are named where a rule changed:
 
 | Name | Tag | What it is |
 | --- | --- | --- |
 | The Tranche 2 code, or the baseline | `v0.1.0` | The contracts before the revision |
 | Release 1 | `v0.2.0-rc.1` | Storage schema 1: the upgrade, the lock, the schema gate, the migration, the access restrictions, the configuration call and the valuation fix |
 | Release 2 | `v0.2.0-rc.2` | Storage schema 2: target v2, the venue hops, the exits while short, the `unwind` exemption, the liquidation backstop and the revised adapter |
+| Release 3 | `v0.2.0-rc.4` | Release 2 with the seed the constructor takes (`SEED_ASSETS`, `types.rs:7`) lowered from 1,000 USDC to 1 USDC. Every other statement of this document holds for it as for release 2 |
 
 **Citations.** A code citation names the function, the type, the constant or the test, and then the file and the lines at `7ad4226`: `validate` (`lib.rs:51-122`). A path such as `execution.rs` is under `contracts/vault/src/`; `pricing/lib.rs` is under `contracts/pricing/src/`, and `adapter/lib.rs` under `contracts/adapter/src/`. A statement about the Tranche 2 code or about release 1 carries no line citation; the tag gives the code.
 

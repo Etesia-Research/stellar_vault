@@ -42,7 +42,7 @@ GUARDIAN = INSTANCE["identities"]["guardian"]["address"] if INSTANCE else "GCVI2
 # It is the provider's usdc, because a source without a denominator needs the feed's base to be the provider's usdc.
 # The vault settles in the testnet USDC below and never asks the provider for USDC.
 FEED_USDC = "CA2E53VHFZ6YSWQIEIPBXJQGT6VW3VKWWZO555XKRQXYJ63GEBJJGHY7"
-SEED, SHARE_MULTIPLIER = 10_000_000_000, 100_000  # the vault constructor's SEED_ASSETS (1,000 USDC) and share multiplier
+SEED, SHARE_MULTIPLIER = 10_000_000_000, 100_000  # release 1's SEED_ASSETS (1,000 USDC; release 3's is 1 USDC) and share multiplier
 TOP_UP = 20 * stack.S  # USDC paid by etesia-liquidity to etesia-admin: the admin's shortfall for the seed, 2026-12-10
 # The off-chain services key their stores (indexer cursor, alert state) by this string and the vault's name: this deployment
 # has its own string, and the Tranche 2 stores stay as that deployment's record.

@@ -717,11 +717,10 @@ fn a_cooldown_whose_sum_with_the_last_execution_overflows_is_limit() {
 }
 #[test]
 fn a_cooldown_whose_sum_with_the_last_execution_overflows_is_limit_in_the_release_wasm() {
-    cooldown_overflow(Fixture::from_wasm(
-        crate::testutils::VAULT_WASM,
-        false,
-        false,
-    ));
+    let f = Fixture::from_wasm(crate::testutils::VAULT_WASM, false, false);
+    // The release build's seed is 1 USDC: the test build's seed in deposits sizes its swap as in the native test.
+    f.deposit(SEED_ASSETS);
+    cooldown_overflow(f);
 }
 #[test]
 fn price_validity_insolvency_and_liquidity_views() {
@@ -1321,6 +1320,44 @@ fn prefunded_donations_cannot_rebootstrap_or_steal_rounding_from_bounded_deposit
     assert_eq!(c.balance(&address), SEED_ASSETS * SHARE_MULTIPLIER);
     assert!(c.try_transfer(&address, &f.user, &1).is_err());
     assert!(c.try_burn(&address, &1).is_err());
+}
+
+#[test]
+fn the_release_build_takes_a_seed_of_1_usdc() {
+    use soroban_sdk::{Address, Val, Vec};
+    let (seed, shares) = (10_000_000i128, 10_000_000 * SHARE_MULTIPLIER);
+    let f = Fixture::from_wasm(crate::testutils::VAULT_WASM, false, false);
+    let (e, c) = (&f.e, f.client());
+    assert_eq!(c.total_supply(), shares);
+    assert_eq!(c.balance(&f.vault), shares);
+    assert_eq!(c.total_assets(), seed);
+    let config = c.config();
+    // A WASM constructor runs below the host's create-contract call: its auths are not root auths.
+    e.mock_all_auths_allowing_non_root_auth();
+    let other = e.register(
+        crate::testutils::VAULT_WASM,
+        (config.clone(), f.admin.clone()),
+    );
+    let events = e.events().all().filter_by_contract(&other);
+    let init: Vec<(Address, Vec<Val>, Val)> = vec![
+        e,
+        (
+            other.clone(),
+            (symbol_short!("mint"), &other, &other).into_val(e),
+            shares.into_val(e),
+        ),
+        (
+            other.clone(),
+            (symbol_short!("init"), 2u32).into_val(e),
+            (config, seed, shares).into_val(e),
+        ),
+    ];
+    assert_eq!(events, init);
+    let minted = f.deposit(seed * 10);
+    assert_eq!(minted, seed * 10 * SHARE_MULTIPLIER);
+    e.mock_all_auths();
+    assert_eq!(c.redeem(&minted, &f.user, &f.user, &f.user), seed * 10);
+    assert_eq!(c.total_supply(), shares);
 }
 
 #[test]

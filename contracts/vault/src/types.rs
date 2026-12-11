@@ -4,7 +4,7 @@ pub const BPS: i128 = 10_000;
 pub const SCALE: i128 = 1_000_000_000_000_000_000;
 pub const PRICE_SCALE: i128 = 1_000_000_000_000;
 pub const YEAR: u64 = 31_536_000;
-pub const SEED_ASSETS: i128 = 10_000_000_000; // 1,000 USDC, seven decimals
+pub const SEED_ASSETS: i128 = seed_assets(); // 1 USDC, seven decimals; 1,000 USDC in test builds
 pub const SHARE_MULTIPLIER: i128 = 100_000; // twelve share decimals
 pub const MAX_AMOUNT: i128 = 1_000_000_000_000_000_000_000_000_000_000;
 pub const MAX_MANAGEMENT_BPS: u32 = 300;
@@ -276,4 +276,14 @@ pub struct Pending {
     pub hash: BytesN<32>,
     pub earliest: u32,
     pub change: Change,
+}
+
+/// The seed in a release build is 1 USDC. Test builds keep 1,000 USDC, the amount the tests' fixtures are sized on;
+/// `the_release_build_takes_a_seed_of_1_usdc` asserts the release WASM's seed.
+const fn seed_assets() -> i128 {
+    if cfg!(any(test, feature = "testutils")) {
+        10_000_000_000
+    } else {
+        10_000_000
+    }
 }

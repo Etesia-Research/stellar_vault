@@ -101,10 +101,10 @@ invoke(soroswap, "add_liquidity", token_a=assets["USDC"], token_b=assets["XLM"],
        amount_b_desired=depth * 10**12 // price(assets["XLM"]), amount_a_min=0, amount_b_min=0, to=root, deadline=int(time.time()) + 1800)
 pair = invoke(factory, "get_pair", token_a=assets["USDC"], token_b=assets["XLM"])
 config = {"assets": sorted([{k: a[k] for k in ("address", "decimals", "kind")} for a in manifest["assets"]], key=lambda a: base64.b32decode(a["address"])[1:33]),
-          "usdc": assets["USDC"], "oracle": oracle, "router": router, "route_contracts": [pair], "pool": None, "pool_assets": [],
+          "usdc": assets["USDC"], "oracle": oracle, "router": router, "route_contracts": [pair], "aqua_pools": [], "pool": None, "pool_assets": [],
           "admin": root, "executor": root, "guardian": root, "fees": {"management_bps": 100, "performance_bps": 1000, "recipient": recipient},
           "borrowing": False, "max_price_age": 300, "max_slippage_bps": 100,
-          "max_leg_bps": 2000, "max_turnover_bps": 10000, "max_loss_bps": 200, "cooldown": 1, "max_debt_bps": 0, "min_health_bps": 12500}
+          "max_leg_bps": 2000, "max_turnover_bps": 10000, "max_loss_bps": 200, "cooldown": 1, "max_debt_bps": 0, "min_health_bps": 12500, "max_health_bps": 30000}
 vault = deploy(base / "etesia_vault.wasm", config=config, seed_from=root)
 manifest.update(vault=vault, config=config, router=router, oracle=oracle, soroswap={"router": soroswap, "factory": factory, "pair": pair, "treasury": treasury, "protocol_bps": PROTOCOL_BPS})
 manifest["wasm_sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [*base.glob("*.wasm"), *wasm.glob("*.wasm")]}
