@@ -645,7 +645,7 @@ The adapter reads the vault's `authority()` and `locked()` (section 12.4), so it
 - It has no configuration call.
 - No function replaces the stored authority. A multisig is added to the same account, so the address stays (DT-13). A move to another wallet before the lock is made by a pricing upgrade whose migration writes the new address. The `migrate` of release 2 writes the configuration only, not the authority (`migrate` (`pricing/lib.rs:171-196`)).
 
-A move of the vault's admin by the timelocked role change does not move the pricing authority: the old admin key keeps the pricing contract's `upgrade`, `migrate` and `lock`. [Operations](operations.md#role-rotation-and-key-management) states it.
+A move of the vault's admin by the timelocked role change does not move the pricing authority: the old admin key keeps the pricing contract's `upgrade`, `migrate` and `lock`. [Operations](operations.md#11-role-rotation) states it.
 
 **What the authority can do until the pricing lock.** The source mappings set the marks, and the marks set NAV. Until the pricing contract is locked, its authority can therefore change how every asset is priced, by an upgrade and its migration. DT-11 and T3-Q4 do not say what a pricing migration may write; the list above is confirmed by A163, and DT-28 added the authority address to it. The vault does not check that its pricing contract is locked (section 7.3).
 
