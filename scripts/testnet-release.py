@@ -9,7 +9,8 @@ Run from the vault root: python3 scripts/testnet-release.py <provider|vault|trus
 
 Without --yes a mode prints its plan and sends nothing. The step framework, state file, command log and receipts are
 those of scripts/testnet-stack.py (step keys r1_*): a step's hashes are saved before inclusion is checked, and a rerun
-checks them instead of sending again.
+checks them instead of sending again. With ETESIA_TESTNET_INSTANCE set (see testnet-stack.py) the identities, aliases, epoch
+and manifest are the instance's, the admin needs no payment, and the modes trustline and feed refuse.
 """
 import base64
 import hashlib
@@ -21,20 +22,22 @@ import sys
 spec = importlib.util.spec_from_file_location("testnet_stack", Path(__file__).resolve().parent / "testnet-stack.py")
 stack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stack)  # its __main__ guard keeps its main from running
-state, view, ROOT, ADMIN = stack.state, stack.view, stack.ROOT, stack.ADMIN
+state, view, ROOT, ADMIN, INSTANCE = stack.state, stack.view, stack.ROOT, stack.ADMIN, stack.INSTANCE
 
 RELEASE, COMMIT = "v0.2.0-rc.1", "dba7b70bb06c4ca5b64ca2c6d5d3b3aca9d2adc2"
 ASSETS = stack.OUT / f"release-{RELEASE}"
 SUMS = ROOT / "deploy/releases/SHA256SUMS"
-OUTPUT = ROOT / "deploy/testnet/t3-vault.json"
+OUTPUT = ROOT / (INSTANCE["manifests"]["release_1"] if INSTANCE else "deploy/testnet/t3-vault.json")
 USAGE = "usage: testnet-release.py <provider|vault|trustline|feed|deposit|manifest|status> [--yes]"
 PRICING_WASM, VAULT_WASM = "etesia-pricing.wasm", "etesia-vault.wasm"
-# Deployed by etesia-admin at salt sha256(alias); main asserts the derived ids.
+# Deployed by etesia-admin (the instance's admin) at salt sha256(alias); main asserts the derived ids.
 PROVIDER_ALIAS, PROVIDER = "etesia-pricing-r1", "CAENPTP3UQZKY7HZ73SQ43SCTQXZNUDHKRETOZ5N6ZNEOAYVKMCYO4RN"
 VAULT_ALIAS, VAULT = "etesia-vault-r1", "CCSQBTVMSEZBZQMFTH3KYBJQSTRUIJCAR2SK7RPNUGWVQ4M3ZVKK672L"
+if INSTANCE:
+    (PROVIDER_ALIAS, PROVIDER), (VAULT_ALIAS, VAULT) = ((INSTANCE["aliases"][k]["alias"], INSTANCE["aliases"][k]["address"]) for k in ("provider", "vault"))
 ADMIN_ADDRESS = stack.EXPECTED[ADMIN]
-EXECUTOR = "GDGCL46KVU6FR2BU32PUGS7KBQCE6U4375JCR7NHU3PMX5K3O7VXJT7N"  # signs nothing here
-GUARDIAN = "GCVI25VJYHIDZYGUW62ZCH6N2NWUVJGSCPLJP6UV2MMM5BVYBFVUFLPQ"  # signs nothing here
+EXECUTOR = INSTANCE["identities"]["executor"]["address"] if INSTANCE else "GDGCL46KVU6FR2BU32PUGS7KBQCE6U4375JCR7NHU3PMX5K3O7VXJT7N"  # signs nothing here
+GUARDIAN = INSTANCE["identities"]["guardian"]["address"] if INSTANCE else "GCVI25VJYHIDZYGUW62ZCH6N2NWUVJGSCPLJP6UV2MMM5BVYBFVUFLPQ"  # signs nothing here
 # Testnet only: the base key of the Stellar-assets Reflector feed (the id of mainnet USDC under the testnet passphrase).
 # It is the provider's usdc, because a source without a denominator needs the feed's base to be the provider's usdc.
 # The vault settles in the testnet USDC below and never asks the provider for USDC.
@@ -43,13 +46,13 @@ SEED, SHARE_MULTIPLIER = 10_000_000_000, 100_000  # the vault constructor's SEED
 TOP_UP = 20 * stack.S  # USDC paid by etesia-liquidity to etesia-admin: the admin's shortfall for the seed, 2026-12-10
 # The off-chain services key their stores (indexer cursor, alert state) by this string and the vault's name: this deployment
 # has its own string, and the Tranche 2 stores stay as that deployment's record.
-EPOCH = "pre-2026-12-16-reset-t3"
+EPOCH = INSTANCE["epoch"] if INSTANCE else "pre-2026-12-16-reset-t3"
 # The keeper reads the mark of every non-settlement asset each cycle: an archived feed instance would make every cycle skip
 # on pricing. On 2026-12-10 the instance of the tAQUA source's feed lived only to ledger 6,184,714.
 FEED_EXTEND = 200_000  # ledgers asked of `contract extend`
 FEED_LIVE_UNTIL = 6_345_000  # past the 2026-12-16 reset plus the monitor's limit of 51,840 ledgers
-DEPOSITOR, DEPOSIT = "etesia-exit-drill", 10 * stack.S  # the vault's first deposit: 10 USDC
-stack.EXPECTED[DEPOSITOR] = "GBQF33UD26K7D5P4JNJ2F7WUVDZFK46LVNJ64YDTPCWHHQR25KHZHLLK"  # read by the key check
+DEPOSITOR, DEPOSIT = INSTANCE["identities"]["depositor"]["name"] if INSTANCE else "etesia-exit-drill", 10 * stack.S  # the vault's first deposit: 10 USDC
+stack.EXPECTED[DEPOSITOR] = INSTANCE["identities"]["depositor"]["address"] if INSTANCE else "GBQF33UD26K7D5P4JNJ2F7WUVDZFK46LVNJ64YDTPCWHHQR25KHZHLLK"  # read by the key check
 
 deps = json.loads(stack.MANIFEST.read_text())
 symbols = {a["symbol"]: a for a in deps["assets"]}
@@ -81,26 +84,30 @@ VAULT_CONFIG = {"assets": ORDER, "usdc": USDC, "oracle": PROVIDER, "router": AGG
                 "min_health_bps": 12500}
 
 
-def listed(name):
-    return next(line.split()[0] for line in SUMS.read_text().splitlines() if line.split()[1:] == [f"{RELEASE}/{name}"])
+def listed(name, release=None):
+    return next(line.split()[0] for line in SUMS.read_text().splitlines() if line.split()[1:] == [f"{release or RELEASE}/{name}"])
 
 
-def file_hash(name):
-    return hashlib.sha256((ASSETS / name).read_bytes()).hexdigest()
+def folder(release=None):
+    return stack.OUT / f"release-{release}" if release else ASSETS
+
+
+def file_hash(name, release=None):
+    return hashlib.sha256((folder(release) / name).read_bytes()).hexdigest()
 
 
 def asset_row(name):
     return (f"{ASSETS.relative_to(ROOT)}/{name} sha256 {file_hash(name)}, SHA256SUMS {listed(name)}", file_hash(name) == listed(name))
 
 
-def upload(key, name):
+def upload(key, name, release=None):
     """Upload the release asset once, unless its code entry is on chain already; the CLI must return the listed hash."""
-    digest = listed(name)
+    digest = listed(name, release)
 
     def run(_):
-        if file_hash(name) != digest:
-            sys.exit(f"{key}: {name} is {file_hash(name)}, SHA256SUMS says {digest}; nothing sent")
-        stdout, hashes = stack.command(["contract", "upload", "--wasm", str(ASSETS / name), "--optimize=false", "--source-account", ADMIN, "--network", "testnet"])
+        if file_hash(name, release) != digest:
+            sys.exit(f"{key}: {name} is {file_hash(name, release)}, SHA256SUMS says {digest}; nothing sent")
+        stdout, hashes = stack.command(["contract", "upload", "--wasm", str(folder(release) / name), "--optimize=false", "--source-account", ADMIN, "--network", "testnet"])
         return (stdout.splitlines() or [""])[-1], hashes
 
     def after():
@@ -177,7 +184,7 @@ def vault_steps():
            "inputs": lambda: {"to": ADMIN_ADDRESS, "asset": USDC_CLASSIC, "amount": TOP_UP},
            "run": lambda i: (None, stack.command(["tx", "new", "payment", "--source-account", stack.LIQUIDITY, "--destination", i["to"],
                                                   "--asset", i["asset"], "--amount", str(i["amount"]), "--network", "testnet"])[1])}
-    return [pay, upload("r1_vault_upload", VAULT_WASM),
+    return [*([] if INSTANCE else [pay]), upload("r1_vault_upload", VAULT_WASM),  # an instance has no payment step
             deployment("r1_vault_deploy", VAULT_ALIAS, VAULT, VAULT_WASM, {"config": VAULT_CONFIG, "seed_from": ADMIN_ADDRESS}, vault_check)]
 
 
@@ -226,13 +233,15 @@ def vault_checks():
     for a in ORDER:
         decimals = view(a["address"], "decimals")
         rows.append((f"token {a['address']} ({a['kind']}) decimals() {decimals}, expected 7", decimals == 7))
-    held, pending = admin_usdc(), "r1_pay_admin_usdc" not in state and not seeded()
-    top_up, source = TOP_UP * pending, stack.balance(stack.EXPECTED[stack.LIQUIDITY], USDC_CLASSIC)
+    held, pending = admin_usdc(), "r1_pay_admin_usdc" not in state and not seeded() and not INSTANCE
+    top_up = TOP_UP * pending
     deployed = stack.executable(VAULT)[0] is not None
-    rows += [(f"vault {VAULT} deployed: the seed is paid; {ADMIN} holds {stack.shown(held)} USDC" if deployed else
-              f"{ADMIN} holds {stack.shown(held)} USDC, + {stack.units(top_up)} from the payment step; the seed needs {stack.units(SEED)}",
-              deployed or (isinstance(held, int) and held + top_up >= SEED)),
-             (f"{stack.LIQUIDITY} holds {stack.shown(source)} USDC; the payment step needs {stack.units(top_up)}", not pending or (isinstance(source, int) and source >= TOP_UP))]
+    rows.append((f"vault {VAULT} deployed: the seed is paid; {ADMIN} holds {stack.shown(held)} USDC" if deployed else
+                 f"{ADMIN} holds {stack.shown(held)} USDC" + ("" if INSTANCE else f", + {stack.units(top_up)} from the payment step") + f"; the seed needs {stack.units(SEED)}",
+                 deployed or (isinstance(held, int) and held + top_up >= SEED)))
+    if not INSTANCE:  # an instance has no payment step
+        source = stack.balance(stack.EXPECTED[stack.LIQUIDITY], USDC_CLASSIC)
+        rows.append((f"{stack.LIQUIDITY} holds {stack.shown(source)} USDC; the payment step needs {stack.units(top_up)}", not pending or (isinstance(source, int) and source >= TOP_UP)))
     code = stack.executable(PROVIDER)[0]
     rows.append((f"provider {PROVIDER} " + ("not deployed" if code is None else f"code {code}") + f", expected {listed(PRICING_WASM)}", code == listed(PRICING_WASM)))
     return rows
@@ -300,6 +309,8 @@ def deposit_steps():
 
 def deposit_checks():
     d, deposited = stack.EXPECTED[DEPOSITOR], "transactions" in state.get("r1_first_deposit", {})
+    if stack.executable(VAULT)[0] is None:
+        return [(f"vault {VAULT} not deployed (mode vault)", False)]
     held, vault_state, room = stack.balance(d, USDC_CLASSIC), view(VAULT, "state"), int(view(VAULT, "max_deposit", receiver=d))
     return [(f"{DEPOSITOR} holds {stack.shown(held)} USDC; the deposit needs {stack.units(DEPOSIT)}" + ("; the deposit is done" if deposited else ""),
              deposited or (isinstance(held, int) and held >= DEPOSIT)),
@@ -347,8 +358,11 @@ def manifest(yes):
     print("wrote", OUTPUT.relative_to(ROOT), hashlib.sha256(OUTPUT.read_bytes()).hexdigest())
 
 
+MODES = ("provider", "vault", "deposit") if INSTANCE else ("provider", "vault", "trustline", "feed", "deposit")  # an instance refuses trustline and feed
+
+
 def status(_yes):
-    for mode in ("provider", "vault", "trustline", "feed", "deposit"):
+    for mode in MODES:
         print(f"mode {mode}:")
         for n, s in enumerate(stack.BUILDERS[mode](), 1):
             print(stack.describe(n, s))
@@ -366,8 +380,10 @@ if __name__ == "__main__":
     mode, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
     if rest not in ([], ["--yes"]):
         sys.exit(USAGE)
-    if mode in ("provider", "vault", "trustline", "feed", "deposit"):
+    if mode in MODES:
         stack.mode_run(mode, rest == ["--yes"])
+    elif INSTANCE and mode in ("trustline", "feed"):
+        sys.exit(f"refuse: mode {mode} is the flagship's; the instance {INSTANCE['name']} has none")
     elif mode in ("manifest", "status"):
         {"manifest": manifest, "status": status}[mode](rest == ["--yes"])
     else:

@@ -4,3 +4,6 @@ da95daa123ca385ee0de7e712609128afb294b6cf27a8fdcb74f1ad1ecea3a09  v0.2.0-rc.1/et
 9ac2b54c29deab4bc623a067bc3179d5f96f6bf2430a32b7f7ed2b4d2a142e2b  v0.2.0-rc.2/etesia-defindex-adapter.wasm
 9273bcff7fd72f9fdb015bd9d0fcc8d1c75a9fe1331cea68a7fe68e46f283969  v0.2.0-rc.2/etesia-pricing.wasm
 ec71740b604237df902b4ce7f5119c92d103ecd1f9dfb8e36ae37899958d37f9  v0.2.0-rc.2/etesia-vault.wasm
+5ed9c6899618ba36d74159d30fce9d36e15d31c3dc189c191cb29478a39bc0a1  v0.2.0-rc.3/etesia-defindex-adapter.wasm
+529d3cca2b401798ffdebda3750cceee983b0864ea141cb65f2d4f31934d4475  v0.2.0-rc.3/etesia-pricing.wasm
+3eaa88587d089a780f5e95d153b28ee8f58199d28ccc236057656494b925eb24  v0.2.0-rc.3/etesia-vault.wasm

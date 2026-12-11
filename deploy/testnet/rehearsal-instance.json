@@ -1,0 +1,19 @@
+{
+  "name": "rehearsal",
+  "epoch": "pre-2026-12-16-reset-t3-rehearsal",
+  "label": "Testnet only: the rehearsal instance of the vault, its own four identities and contracts beside the flagship's, on the shared dependency stack of deploy/testnet/t3-stack.json; public data only",
+  "identities": {
+    "admin": {"name": "etesia-rh-admin", "address": "GBJJVP56EWLEPIDGC2O5TYZ535I3LQL7AAPFO3ZDRHGYWRZ7DLUJDPGR"},
+    "executor": {"name": "etesia-rh-executor", "address": "GCOKXCZF46524Z6H2YMBBJ5AJS3CUICA2B3HLDORV4OEHB6UB6ZS6L3C"},
+    "guardian": {"name": "etesia-rh-guardian", "address": "GBB5TC6XBYGT3PRH5W4NYP2INPUGEI64P47I2AKUW2PREAHULVYCHMNH"},
+    "depositor": {"name": "etesia-rh-depositor", "address": "GAKNIXVK2SMVSEDOE2T7VRXM6RQDWZNMI7YPJP5O5PA6A6XUI6KVX3SB"}
+  },
+  "aliases": {
+    "provider": {"alias": "etesia-rh-pricing", "address": "CA2OTD77R4XJMZGMJBQMY46ENDUFKLOXEYPMBWBS46IBPJ26XQ7DUYOU"},
+    "vault": {"alias": "etesia-rh-vault", "address": "CCYIGVD5WXBSSLCWFXT2BOZTWVLFWLHJGQ62HK4PA5BXWWW4Z4CNVNPY"},
+    "adapter": {"alias": "etesia-rh-adapter", "address": "CB3SNCXHYFRESE4DC24KQ65WD4NT76TV5XWQULY7IMVZ4VGHNNVI775T"}
+  },
+  "manifests": {"release_1": "deploy/testnet/t3-rehearsal.json", "release_2": "deploy/testnet/t3-rehearsal-r2.json"},
+  "comet": "CDZCJMSAVQLKB3JF76LRGAGIOI4GA2W6XVBCWMWLN6J7UV5Z6NF5GDYU",
+  "defindex": {"name": "Etesia rehearsal", "symbol": "etRHS", "strategy": "Etesia vault"}
+}

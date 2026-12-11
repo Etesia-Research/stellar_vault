@@ -34,13 +34,17 @@ MANIFEST = ROOT / "deploy/testnet/t3-stack.json"
 FIXTURES = ROOT / "fixtures/wasm"
 OUT = ROOT / "artifacts/local"
 OUT.mkdir(parents=True, exist_ok=True)
-log = OUT / "testnet-stack-commands.jsonl"
-STATE = OUT / "testnet-stack.json"  # step records between runs; gitignored
-RECEIPTS = OUT / "testnet-stack-receipts"
+# A second instance of the vault (deploy/testnet/rehearsal-instance.json): its own admin, state file, command log and receipts.
+INSTANCE = json.loads(Path(os.environ["ETESIA_TESTNET_INSTANCE"]).read_text()) if os.environ.get("ETESIA_TESTNET_INSTANCE") else None
+NAME = INSTANCE["name"] if INSTANCE else "stack"
+log = OUT / f"testnet-{NAME}-commands.jsonl"
+STATE = OUT / f"testnet-{NAME}.json"  # step records between runs; gitignored
+RECEIPTS = OUT / f"testnet-{NAME}-receipts"
 USAGE = "usage: testnet-stack.py <accounts|oracle|blend|liquidity|aggregator|pair|prove|manifest|status> [--yes]"
-ADMIN, REALIGN, TREASURY, LIQUIDITY = "etesia-admin", "etesia-realign", "etesia-v3-treasury", "etesia-liquidity"
+ADMIN, REALIGN, TREASURY, LIQUIDITY = INSTANCE["identities"]["admin"]["name"] if INSTANCE else "etesia-admin", "etesia-realign", "etesia-v3-treasury", "etesia-liquidity"
 LENDER, BORROWER = "etesia-t3-lender", "etesia-t3-borrower"
-EXPECTED = {ADMIN: "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY", REALIGN: "GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
+EXPECTED = {ADMIN: INSTANCE["identities"]["admin"]["address"] if INSTANCE else "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
+            REALIGN: "GDRVYVG3SQC4DJ6L7DPPGV6OQSBCZZWJA64VDXUJDQVMWN2A4KRXZM3R",
             TREASURY: "GB4QNF6OLNA2FV4EJHFWYCP7KNDDCO5Y72G4QCY5WJM6PZ23GSHH3OER", LIQUIDITY: "GBRMIDTCRLFOOQR4UZWUOBZ6AAMOHZTD2ONQWKBQKHH7HCYILYNTFQEP"}
 ROLES = {ADMIN: "Admin of every Etesia-deployed contract; backstop depositor", REALIGN: "Issuer of the stand-in assets; seeds the stand-in pair",
          TREASURY: "Aggregator treasury", LIQUIDITY: "Pays XLM to the lender (one payment)",
@@ -898,6 +902,8 @@ if __name__ == "__main__":
     mode, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
     if rest not in ([], ["--yes"]):
         sys.exit(USAGE)
+    if INSTANCE:
+        sys.exit("refuse: the stack is shared; an instance has no mode here")
     if mode in BUILDERS:
         mode_run(mode, rest == ["--yes"])
     elif mode in ("manifest", "status"):
