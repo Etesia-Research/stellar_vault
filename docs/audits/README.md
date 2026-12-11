@@ -14,6 +14,8 @@ Statuses:
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 2026-12-10 | Almanax | Automated AI security scan | `contracts/vault`, `contracts/adapter`, `contracts/pricing` at `master` [`dba7b70`](https://github.com/Etesia-Research/stellar_vault/commit/dba7b70) | 2 critical, 5 medium, 5 low | [2026-12-10-almanax-1.txt](2026-12-10-almanax-1.txt) |
 | 2 | 2026-12-10 | Almanax | Automated AI security scan | `contracts/vault`, `contracts/adapter`, `contracts/pricing` at `master` [`7ad4226`](https://github.com/Etesia-Research/stellar_vault/commit/7ad4226) | 3 high, 3 medium, 1 low, 1 informational | [2026-12-10-almanax-2.txt](2026-12-10-almanax-2.txt) |
+| 3 | 2026-12-10 | Scout 0.3.17 (CoinFabrik) | Automated static analysis | `contracts/vault`, `contracts/adapter`, `contracts/pricing`, `tools/local-fixture`, `tools/pricing-fixture` at `master` [`dba7b70`](https://github.com/Etesia-Research/stellar_vault/commit/dba7b70) | 43 critical, 58 medium, 1 minor, 18 enhancement | [2026-12-10-scout-1.md](2026-12-10-scout-1.md), [2026-12-10-scout-1.json](2026-12-10-scout-1.json) |
+| 4 | 2026-12-10 | Scout 0.3.17 (CoinFabrik) | Automated static analysis | `contracts/vault`, `contracts/adapter`, `contracts/pricing`, `tools/local-fixture`, `tools/pricing-fixture` at `master` [`7ad4226`](https://github.com/Etesia-Research/stellar_vault/commit/7ad4226) | 46 critical, 60 medium, 1 minor, 19 enhancement | [2026-12-10-scout-2.md](2026-12-10-scout-2.md), [2026-12-10-scout-2.json](2026-12-10-scout-2.json) |
 
 ## Review 1: Almanax, 2026-12-10
 
@@ -169,3 +171,212 @@ This scan does not repeat A1-01 to A1-05, A1-07, A1-10 and A1-11. The subtractio
 **Report.** `fraction` converts `i128` to `u128` and back with `as` casts and does not check signs (`contracts/vault/src/math.rs:47`).
 
 **Response.** Acknowledged. This is finding A1-09 of review 1, on code that has not changed since. The only caller is `fees::management` (`contracts/vault/src/fees.rs:34`), which passes values that are never negative and a positive denominator.
+
+## Review 3: Scout, 2026-12-10
+
+All 120 findings were checked against the code at `dba7b70`. None of them allows funds to be taken or roles to be seized. Two of them led to a code change in the next release: findings 46 and 68, both under S1-01. The others led to none. The settings described under reviews 1 and 2 decide most of the findings: an arithmetic overflow makes the call fail, and a failed call changes nothing. Sixteen findings are in the two test fixtures under `tools/` (S1-13). The response to each finding, by the `id` the report gives it, is in [2026-12-10-scout-1-responses.md](2026-12-10-scout-1-responses.md).
+
+| ID | Detector | Findings | Status | Finding |
+| --- | --- | --- | --- | --- |
+| S1-01 | `integer_overflow_or_underflow` | 42 | Not applicable (40), Acknowledged (2) | Integer arithmetic can overflow or underflow |
+| S1-02 | `unsafe_unwrap` | 30 | Acknowledged | `unwrap` can panic |
+| S1-03 | `unsafe_map_get` | 10 | Acknowledged | `Map::get` can panic |
+| S1-04 | `dos_unexpected_revert_with_storage` | 8 | Not applicable | A stored list or map grows without access control |
+| S1-05 | `avoid_vec_map_input` | 3 | Acknowledged | `Vec` parameters are used without validating their contents |
+| S1-06 | `divide_before_multiply` | 1 | Not applicable | Division before multiplication loses precision |
+| S1-07 | `front_running` | 1 | Not applicable | A transfer has no minimum amount |
+| S1-08 | `assert_violation` | 2 | Acknowledged | `assert!` panics instead of returning an error |
+| S1-09 | `unused_return_enum` | 1 | Acknowledged | A function returns a `Result` that is never an error |
+| S1-10 | `storage_change_events` | 1 | Not applicable | Storage changes without an event |
+| S1-11 | `token_interface_inference` | 1 | Acknowledged | The share token does not implement the SDK's token interface trait |
+| S1-12 | `soroban_version` | 4 | Acknowledged | The contracts do not use the latest Soroban SDK |
+| S1-13 | six of the above | 16 | Acknowledged | Findings in the two test fixtures |
+
+### S1-01: integer overflow or underflow (critical, 42 findings)
+
+**Report.** Scout flags 42 additions, subtractions, multiplications and powers in the three contracts as possible overflow or underflow, and advises checked, wrapping or saturating arithmetic.
+
+**Response.** Not applicable, for 40 of the 42. At each of them the operands are bounded before the line, by a configuration limit, by a check earlier in the call, or because both are balances or results that are never negative, so the result stays in range. The response file gives the bound for each. In any case, `overflow-checks` makes an overflow fail the call instead of producing a wrong number.
+
+Finding 46 (`contracts/vault/src/execution.rs:149`): Acknowledged. This is the subtraction of A1-07. With no Xlm asset and at least three Risk assets, a target whose Risk weights sum above 9,500 passes `validate_target`, and `execute` then fails at this line instead of returning `Error::Target`. With an Xlm asset the sum is at most 9,500, and the planned asset lists hold XLM. If it were reached, `execute` would fail until another target is published; exits, views and `unwind` do not read this line. The next release replaces the line: the yield limit is computed from the Reserve and Settlement weights ([`9f34f69`](https://github.com/Etesia-Research/stellar_vault/commit/9f34f69)).
+
+Finding 68 (`contracts/vault/src/execution.rs:618`): Acknowledged. `last_execution + cooldown` overflows only when the admin sets a cooldown above 2^32 - 1 - `last_execution`. A cooldown that large refuses `execute` in any case: just below the overflow it fails with `Error::Limit`, above it the overflow fails the call. `unwind`, exits and views are not gated by the cooldown, and the admin clears it with `configure`. The next release computes the sum with `checked_add` and fails with `Error::Limit` on overflow ([`e186627`](https://github.com/Etesia-Research/stellar_vault/commit/e186627)).
+
+### S1-02: `unwrap` can panic (medium, 30 findings)
+
+**Report.** Scout flags 30 calls to `unwrap`, which panics on a missing value or an error.
+
+**Response.** Acknowledged. Each `unwrap` is on a value whose presence is established before the line: storage written by the constructor and never removed, an entry of a list whose length was checked earlier in the call, an entry of a list built from the same asset list in the same call, or a conversion whose result is known to fit. In the adapter's constructor, an argument that is not an address makes the deployment fail, which is the intent: the constructor's signature is fixed by the DeFindex strategy interface and returns no error.
+
+### S1-03: `Map::get` can panic (medium, 10 findings)
+
+**Report.** Scout flags 10 calls to `Map::get`, which can panic.
+
+**Response.** Acknowledged. `Map::get` panics only on a value of another type than the map declares (soroban-sdk 29.0.1, `map.rs:353-362`). Three of the maps are built in memory in the same call, with values this code put there. One read uses the value type `Val`, which accepts any value. Six read the position maps that the configured Blend pool returns, declared as index to amount: a pool that returned another type would make the call fail, which is the safe outcome for a pool that does not behave as Blend's code does.
+
+### S1-04: a stored list or map grows without access control (medium, 8 findings)
+
+**Report.** Scout flags 8 `push_back` or `set` calls on a list or map with no access control before them, which could let anyone grow stored data until calls fail.
+
+**Response.** Not applicable. None of the eight lists or maps is in storage. Each is built in memory during one call and is small: seven hold at most eight entries, and one is a single index set in a copy of the vault's own positions. Nothing of them is stored.
+
+### S1-05: `Vec` parameters are used without validating their contents (medium, 3 findings)
+
+**Report.** Scout flags the `minima` parameter of `redeem_in_kind` (`contracts/vault/src/lib.rs:537`) and the `owners` and `spenders` parameters of `extend_ttl` (`:592`).
+
+**Response.** Acknowledged. `minima` must have the length of the holdings, and each entry is checked as it is read; a malformed entry fails only the owner's own redemption. `owners` and `spenders` are accepted from the executor only, at most 16 each, and used only as keys to extend the lifetime of entries that exist. Nothing of either is stored.
+
+### S1-06: division before multiplication (medium, 1 finding)
+
+**Report.** `10i128.pow(a.decimals) * (PRICE_SCALE / 10_000_000)` divides before it multiplies (`contracts/vault/src/pricing.rs:55`).
+
+**Response.** Not applicable. The division is of two constants, 10^12 by 10^7, and gives exactly 100,000. No precision is lost.
+
+### S1-07: a transfer has no minimum amount (medium, 1 finding)
+
+**Report.** Scout flags the transfer in `redeem_in_kind` (`contracts/vault/src/lib.rs:569`) as open to front-running without a minimum amount.
+
+**Response.** Not applicable. `redeem_in_kind` already takes what the detector asks for: a minimum per asset (lines 563-567) and a deadline (line 542).
+
+### S1-08: `assert!` panics instead of returning an error (enhancement, 2 findings)
+
+**Report.** Two `assert!` calls in the adapter's constructor (`contracts/adapter/src/lib.rs:92`, `:95`).
+
+**Response.** Acknowledged. The constructor's signature is fixed by the DeFindex strategy interface and returns no error. A failed assertion fails the deployment.
+
+### S1-09: a `Result` that is never an error (minor, 1 finding)
+
+**Report.** The adapter's `asset` returns a `Result` whose error variant is never used (`contracts/adapter/src/lib.rs:110`).
+
+**Response.** Acknowledged. `asset` returns a `Result` because the DeFindex strategy interface declares it so. It has no failing path.
+
+### S1-10: storage changes without an event (enhancement, 1 finding)
+
+**Report.** `extend_ttl` (`contracts/vault/src/lib.rs:592`) emits no event.
+
+**Response.** Not applicable. `extend_ttl` leaves every stored value as it was; its guard is set and cleared within the call. It only extends the lifetime of entries.
+
+### S1-11: the share token does not implement the SDK's token interface trait (enhancement, 1 finding)
+
+**Report.** The vault looks like a token, and Scout advises implementing the SDK's token interface trait for SEP-41 compliance (`contracts/vault/src/lib.rs:272`).
+
+**Response.** Acknowledged. The share token's functions carry the SEP-41 names and argument types without the SDK trait. Adopting the trait of soroban-sdk 29.0.1 would change the public `transfer`, whose `to` would become a `MuxedAddress`: a change of interface, not a fix.
+
+### S1-12: the contracts do not use the latest Soroban SDK (enhancement, 4 findings)
+
+**Report.** Scout advises the latest version of the Soroban SDK.
+
+**Response.** Acknowledged. The workspace pins `soroban-sdk = "=29.0.1"`, `Cargo.lock` agrees, and the tests and checks of this commit ran on it. A move to another SDK version is a separate decision about the contracts.
+
+### S1-13: findings in the two test fixtures (16 findings)
+
+**Report.** Scout flags `tools/local-fixture` (11 findings) and `tools/pricing-fixture` (5 findings): 5 `unsafe_unwrap`, 3 `assert_violation`, 3 `soroban_version`, 3 `storage_change_events`, 1 `integer_overflow_or_underflow` and 1 `token_interface_inference`.
+
+**Response.** Acknowledged. The two crates are a test token and a test price feed for the local node and the tests. The release job builds only the three contract packages (`scripts/release-build.sh`), and no deployment uses them.
+
+## Review 4: Scout, 2026-12-10
+
+All 126 findings were checked against the code at `7ad4226`. None of them allows funds to be taken or roles to be seized, and none led to a code change. S2-01 to S2-13 repeat the detectors of S1-01 to S1-13; S2-14 is new. Of the 126 findings, 63 are in functions unchanged since review 3 and keep its response, 45 are in functions that changed and were read again, and 18 are new. The two settings described under reviews 1 and 2 apply here as well. The response to each finding is in [2026-12-10-scout-2-responses.md](2026-12-10-scout-2-responses.md).
+
+This scan no longer reports twelve findings of review 3, among them findings 46 and 68: their lines were changed ([`9f34f69`](https://github.com/Etesia-Research/stellar_vault/commit/9f34f69), [`e186627`](https://github.com/Etesia-Research/stellar_vault/commit/e186627)). The twelve are listed at the end of the response file.
+
+| ID | Detector | Findings | Status | Finding |
+| --- | --- | --- | --- | --- |
+| S2-01 | `integer_overflow_or_underflow` | 45 | Not applicable | Integer arithmetic can overflow or underflow |
+| S2-02 | `unsafe_unwrap` | 32 | Acknowledged | `unwrap` can panic |
+| S2-03 | `unsafe_map_get` | 10 | Acknowledged | `Map::get` can panic |
+| S2-04 | `dos_unexpected_revert_with_storage` | 8 | Not applicable | A stored list or map grows without access control |
+| S2-05 | `avoid_vec_map_input` | 3 | Acknowledged | `Vec` parameters are used without validating their contents |
+| S2-06 | `divide_before_multiply` | 1 | Not applicable | Division before multiplication loses precision |
+| S2-07 | `front_running` | 1 | Not applicable | A transfer has no minimum amount |
+| S2-08 | `assert_violation` | 2 | Acknowledged | `assert!` panics instead of returning an error |
+| S2-09 | `unused_return_enum` | 1 | Acknowledged | A function returns a `Result` that is never an error |
+| S2-10 | `storage_change_events` | 1 | Not applicable | Storage changes without an event |
+| S2-11 | `token_interface_inference` | 1 | Acknowledged | The share token does not implement the SDK's token interface trait |
+| S2-12 | `soroban_version` | 4 | Acknowledged | The contracts do not use the latest Soroban SDK |
+| S2-13 | six of the above | 16 | Acknowledged | Findings in the two test fixtures |
+| S2-14 | `avoid_panic_error` | 1 | Acknowledged | `panic!` in a function that returns a `Result` |
+
+### S2-01: integer overflow or underflow (critical, 45 findings)
+
+**Report.** As S1-01, on 45 expressions in the three contracts.
+
+**Response.** Not applicable. As S1-01: at each site the operands are bounded before the line, and the response file gives the bound for each. Eleven sites are new in this release, among them the yield limit that replaces the subtraction of finding 46 (`contracts/vault/src/execution.rs:142`): a 64-bit value times a 32-bit value in 128 bits.
+
+### S2-02: `unwrap` can panic (medium, 32 findings)
+
+**Report.** As S1-02, on 32 calls to `unwrap`.
+
+**Response.** Acknowledged. As S1-02. Four calls are new. Two find the USDC entry in the holdings, which every accepted configuration holds exactly once (`contracts/vault/src/lib.rs:196`, `:266`). One reads the pool address, which is set whenever the vault holds a Blend position, in views only (`contracts/vault/src/blend.rs:235`). One reads the stored configuration during `migrate` (`contracts/vault/src/upgrade.rs:107`). A vault of `dba7b70` can now be upgraded to this code, and its stored configuration has the earlier shape: every entry point that reaches the read of it (`contracts/vault/src/storage.rs:30`) first checks the schema version, and fails with `Schema` until `migrate` has rewritten it (`contracts/vault/src/storage.rs:71-75`).
+
+### S2-03: `Map::get` can panic (medium, 10 findings)
+
+**Report.** As S1-03.
+
+**Response.** Acknowledged. As S1-03; the reasons hold at this commit.
+
+### S2-04: a stored list or map grows without access control (medium, 8 findings)
+
+**Report.** As S1-04.
+
+**Response.** Not applicable. As S1-04. The one new site (`contracts/vault/src/execution.rs:394`) is a list in memory of one or two pool requests, built for one `submit`; nothing is stored.
+
+### S2-05: `Vec` parameters are used without validating their contents (medium, 3 findings)
+
+**Report.** As S1-05.
+
+**Response.** Acknowledged. As S1-05; the functions are unchanged.
+
+### S2-06: division before multiplication (medium, 1 finding)
+
+**Report.** As S1-06.
+
+**Response.** Not applicable. As S1-06; the function is unchanged.
+
+### S2-07: a transfer has no minimum amount (medium, 1 finding)
+
+**Report.** As S1-07.
+
+**Response.** Not applicable. As S1-07; the function is unchanged.
+
+### S2-08: `assert!` panics instead of returning an error (enhancement, 2 findings)
+
+**Report.** As S1-08 (`contracts/adapter/src/lib.rs:123`, `:125`).
+
+**Response.** Acknowledged. As S1-08. The constructor now takes one argument, the vault; the parent is set later by `bind`.
+
+### S2-09: a `Result` that is never an error (minor, 1 finding)
+
+**Report.** As S1-09.
+
+**Response.** Acknowledged. As S1-09; the function is unchanged.
+
+### S2-10: storage changes without an event (enhancement, 1 finding)
+
+**Report.** As S1-10.
+
+**Response.** Not applicable. As S1-10; the function is unchanged.
+
+### S2-11: the share token does not implement the SDK's token interface trait (enhancement, 1 finding)
+
+**Report.** As S1-11.
+
+**Response.** Acknowledged. As S1-11; the function is unchanged.
+
+### S2-12: the contracts do not use the latest Soroban SDK (enhancement, 4 findings)
+
+**Report.** As S1-12.
+
+**Response.** Acknowledged. As S1-12; the pin is unchanged.
+
+### S2-13: findings in the two test fixtures (16 findings)
+
+**Report.** As S1-13.
+
+**Response.** Acknowledged. As S1-13; the fixtures are unchanged.
+
+### S2-14: `panic!` in a function that returns a `Result` (enhancement, 1 finding)
+
+**Report.** The adapter's `withdraw` uses `panic!` although it returns a `Result` (`contracts/adapter/src/lib.rs:190`).
+
+**Response.** Acknowledged. The panic is the last arm of the match on the vault's `try_withdraw`. It is reached only when the vault's `withdraw` fails with something that is not a contract error (a trap, a missing authorisation) or returns a value that is not a number. The adapter's call then fails as a whole, and everything is rolled back, the vault's part included. A refusal by the vault, which is a contract error, is answered two lines above with `InsufficientBalance`. An error value in place of the panic would change nothing for the caller: the DeFindex vault answers every failure of a strategy withdraw with its error 142. The test `a_trap_in_the_vault_s_withdraw_fails_the_adapter_s_call_and_is_not_insufficient_balance` covers this (`contracts/adapter/src/tests.rs:1016`).

@@ -1,0 +1,1759 @@
+{
+  "name": "Scout Src 7ad4226",
+  "date": "2026-12-10",
+  "summary": {
+    "executed_on": [
+      {
+        "name": "etesia-vault",
+        "id": "path+file:///tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/contracts/vault#etesia-vault@0.1.0",
+        "relative_path": "contracts/vault/Cargo.toml",
+        "absolute_path": "/tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/contracts/vault/Cargo.toml"
+      },
+      {
+        "name": "etesia-defindex-adapter",
+        "id": "path+file:///tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/contracts/adapter#etesia-defindex-adapter@0.1.0",
+        "relative_path": "contracts/adapter/Cargo.toml",
+        "absolute_path": "/tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/contracts/adapter/Cargo.toml"
+      },
+      {
+        "name": "etesia-pricing",
+        "id": "path+file:///tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/contracts/pricing#etesia-pricing@0.1.0",
+        "relative_path": "contracts/pricing/Cargo.toml",
+        "absolute_path": "/tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/contracts/pricing/Cargo.toml"
+      },
+      {
+        "name": "etesia-local-fixture",
+        "id": "path+file:///tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/tools/local-fixture#etesia-local-fixture@0.1.0",
+        "relative_path": "tools/local-fixture/Cargo.toml",
+        "absolute_path": "/tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/tools/local-fixture/Cargo.toml"
+      },
+      {
+        "name": "etesia-pricing-fixture",
+        "id": "path+file:///tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/tools/pricing-fixture#etesia-pricing-fixture@0.1.0",
+        "relative_path": "tools/pricing-fixture/Cargo.toml",
+        "absolute_path": "/tmp/claude-1000/s/667572607316/scratchpad/scout-src-7ad4226/tools/pricing-fixture/Cargo.toml"
+      }
+    ],
+    "total_vulnerabilities": 126,
+    "by_severity": {
+      "critical": 46,
+      "enhancement": 19,
+      "minor": 1,
+      "medium": 60
+    },
+    "table": {
+      "header": {
+        "cells": [
+          {
+            "content": "Crate",
+            "color": {
+              "Importance": "Header"
+            }
+          },
+          {
+            "content": "Status",
+            "color": {
+              "Importance": "Header"
+            }
+          },
+          {
+            "content": "Critical",
+            "color": {
+              "Importance": "Header"
+            }
+          },
+          {
+            "content": "Medium",
+            "color": {
+              "Importance": "Header"
+            }
+          },
+          {
+            "content": "Minor",
+            "color": {
+              "Importance": "Header"
+            }
+          },
+          {
+            "content": "Enhancement",
+            "color": {
+              "Importance": "Header"
+            }
+          }
+        ]
+      },
+      "rows": [
+        {
+          "cells": [
+            {
+              "content": "etesia_defindex_adapter",
+              "color": "Default"
+            },
+            {
+              "content": "Analyzed",
+              "color": "Default"
+            },
+            {
+              "content": "1",
+              "color": "Default"
+            },
+            {
+              "content": "3",
+              "color": "Default"
+            },
+            {
+              "content": "1",
+              "color": "Default"
+            },
+            {
+              "content": "4",
+              "color": "Default"
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "content": "etesia_local_fixture",
+              "color": "Default"
+            },
+            {
+              "content": "Analyzed",
+              "color": "Default"
+            },
+            {
+              "content": "1",
+              "color": "Default"
+            },
+            {
+              "content": "3",
+              "color": "Default"
+            },
+            {
+              "content": "0",
+              "color": "Default"
+            },
+            {
+              "content": "7",
+              "color": "Default"
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "content": "etesia_pricing",
+              "color": "Default"
+            },
+            {
+              "content": "Analyzed",
+              "color": "Default"
+            },
+            {
+              "content": "3",
+              "color": "Default"
+            },
+            {
+              "content": "6",
+              "color": "Default"
+            },
+            {
+              "content": "0",
+              "color": "Default"
+            },
+            {
+              "content": "1",
+              "color": "Default"
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "content": "etesia_pricing_fixture",
+              "color": "Default"
+            },
+            {
+              "content": "Analyzed",
+              "color": "Default"
+            },
+            {
+              "content": "0",
+              "color": "Default"
+            },
+            {
+              "content": "2",
+              "color": "Default"
+            },
+            {
+              "content": "0",
+              "color": "Default"
+            },
+            {
+              "content": "2",
+              "color": "Default"
+            }
+          ]
+        },
+        {
+          "cells": [
+            {
+              "content": "etesia_vault",
+              "color": "Default"
+            },
+            {
+              "content": "Analyzed",
+              "color": "Default"
+            },
+            {
+              "content": "41",
+              "color": "Default"
+            },
+            {
+              "content": "46",
+              "color": "Default"
+            },
+            {
+              "content": "0",
+              "color": "Default"
+            },
+            {
+              "content": "3",
+              "color": "Default"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "categories": [
+    {
+      "id": "DoS",
+      "name": "Dos Unexpected Revert With Storage",
+      "vulnerabilities": [
+        {
+          "id": "dos_unexpected_revert_with_storage",
+          "name": "Dos Unexpected Revert With Storage",
+          "short_message": "This storage (vector or map) operation is called without access control",
+          "long_message": " It occurs by preventing transactions by other users from being successfully executed forcing the blockchain state to revert to its original state.",
+          "severity": "Medium",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/dos-unexpected-revert-with-storage"
+        }
+      ]
+    },
+    {
+      "id": "MEV",
+      "name": "Front Running",
+      "vulnerabilities": [
+        {
+          "id": "front_running",
+          "name": "Front Running",
+          "short_message": "The transferred amount should be checked against a minimum to prevent front-running",
+          "long_message": "This lint checks for potential front-running vulnerabilities in token transfers",
+          "severity": "Medium",
+          "help": "Consider implementing a minimum amount check before the transfer"
+        }
+      ]
+    },
+    {
+      "id": "Best Practices",
+      "name": "Soroban Version",
+      "vulnerabilities": [
+        {
+          "id": "soroban_version",
+          "name": "Soroban Version",
+          "short_message": "Use the latest version of Soroban",
+          "long_message": "Using a older version of Soroban can be dangerous, as it may have bugs or security issues. Use the latest version available.",
+          "severity": "Enhancement",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/soroban-version"
+        },
+        {
+          "id": "storage_change_events",
+          "name": "Storage Change Events",
+          "short_message": "Consider emiting an event when storage is modified",
+          "long_message": "Emiting an event when storage changes is a good practice to make the contracts more transparent and usable to its clients and observers",
+          "severity": "Enhancement",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/storage-change-events"
+        },
+        {
+          "id": "token_interface_inference",
+          "name": "Token Interface Inference",
+          "short_message": "This contract seems like a Token, consider implementing the Token Interface trait",
+          "long_message": "Implementing the Token Interface trait helps to ensure proper compliance of the SEP-41 standard.",
+          "severity": "Enhancement",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/token-interface-inference"
+        },
+        {
+          "id": "avoid_vec_map_input",
+          "name": "Avoid Vec Map Input",
+          "short_message": "Avoid accepting soroban_sdk::Vec or Map parameters without validating their contents.",
+          "long_message": "Soroban Vec and Map<K, V> parameters arrive as raw Val values. Validate or normalize every element before storing or reusing them so a bad conversion does not halt contract execution.",
+          "severity": "Medium",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/avoid-vec-map-input"
+        }
+      ]
+    },
+    {
+      "id": "Authorization",
+      "name": "Unsafe Map Get",
+      "vulnerabilities": [
+        {
+          "id": "unsafe_map_get",
+          "name": "Unsafe Map Get",
+          "short_message": "Unsafe access on Map, method could panic.",
+          "long_message": "This vulnerability class pertains to the inappropriate usage of the get method for Map in soroban",
+          "severity": "Medium",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/unsafe-map-get"
+        }
+      ]
+    },
+    {
+      "id": "Error Handling",
+      "name": "Avoid Panic Error",
+      "vulnerabilities": [
+        {
+          "id": "avoid_panic_error",
+          "name": "Avoid Panic Error",
+          "short_message": "The panic! macro is used in a function that returns Result. Consider using the ? operator or return Err() instead.",
+          "long_message": "Using panic! in functions that return Result defeats the purpose of error handling. Consider propagating the error using ? or return Err() instead.",
+          "severity": "Enhancement",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/rust/avoid-panic-error"
+        },
+        {
+          "id": "assert_violation",
+          "name": "Assert Violation",
+          "short_message": "Assert causes panic. Instead, return a proper error.",
+          "long_message": "Using assert! macro in production code can cause unexpected panics. This violates best practices for smart contract error handling.",
+          "severity": "Enhancement",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/rust/assert-violation"
+        },
+        {
+          "id": "unsafe_unwrap",
+          "name": "Unsafe Unwrap",
+          "short_message": "Unsafe usage of `unwrap`",
+          "long_message": "This vulnerability class pertains to the inappropriate usage of the unwrap method in Rust, which is commonly employed for error handling. The unwrap method retrieves the inner value of an Option or Result, but if an error or None occurs, it triggers a panic and crashes the program.    ",
+          "severity": "Medium",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/rust/unsafe-unwrap"
+        },
+        {
+          "id": "unused_return_enum",
+          "name": "Unused Return Enum",
+          "short_message": "If any of the variants (Ok/Err) is not used, the code could be simplified or it could imply a bug",
+          "long_message": "Soroban functions can return a Result enum with a custom error type. This is useful for the caller to know what went wrong when the message fails. The definition of the Result type enum consists of two variants: Ok and Err. If any of the variants is not used, the code could be simplified or it could imply a bug.    ",
+          "severity": "Minor",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/unused-return-enum"
+        }
+      ]
+    },
+    {
+      "id": "Arithmetic",
+      "name": "Integer Overflow Or Underflow",
+      "vulnerabilities": [
+        {
+          "id": "integer_overflow_or_underflow",
+          "name": "Integer Overflow Or Underflow",
+          "short_message": "Potential for integer arithmetic overflow/underflow. Consider checked, wrapping or saturating arithmetic.",
+          "long_message": "An overflow/underflow is typically caught and generates an error. When it is not caught, the operation will result in an inexact result which could lead to serious problems.",
+          "severity": "Critical",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/soroban/integer-overflow-or-underflow"
+        },
+        {
+          "id": "divide_before_multiply",
+          "name": "Divide Before Multiply",
+          "short_message": "Division before multiplication might result in a loss of precision",
+          "long_message": "Division before multiplication might result in a loss of precision",
+          "severity": "Medium",
+          "help": "https://coinfabrik.github.io/scout-audit/docs/detectors/rust/divide-before-multiply"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": 0,
+      "occurrence_index": 1,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "build.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "tools",
+      "file_path": "tools/pricing-fixture/build.rs"
+    },
+    {
+      "id": 1,
+      "occurrence_index": 2,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "build.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "contracts",
+      "file_path": "contracts/pricing/build.rs"
+    },
+    {
+      "id": 2,
+      "occurrence_index": 1,
+      "category_id": "Error Handling",
+      "vulnerability_id": "avoid_panic_error",
+      "error_message": "[ENHANCEMENT] The panic! macro is used in a function that returns Result. Consider using the ? operator or return Err() instead.",
+      "span": "lib.rs:190:18 - 190:26",
+      "code_snippet": "panic!()",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 3,
+      "occurrence_index": 1,
+      "category_id": "Error Handling",
+      "vulnerability_id": "assert_violation",
+      "error_message": "[ENHANCEMENT] Assert causes panic. Instead, return a proper error.",
+      "span": "lib.rs:123:9 - 123:56",
+      "code_snippet": "assert!(init_args.len() == 1, \"expected vault\")",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 4,
+      "occurrence_index": 2,
+      "category_id": "Error Handling",
+      "vulnerability_id": "assert_violation",
+      "error_message": "[ENHANCEMENT] Assert causes panic. Instead, return a proper error.",
+      "span": "lib.rs:125:9 - 128:10",
+      "code_snippet": "assert!(\n            VaultClient::new(&e, &vault).query_asset() == asset,\n            \"underlying mismatch\"\n        )",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 5,
+      "occurrence_index": 3,
+      "category_id": "Error Handling",
+      "vulnerability_id": "assert_violation",
+      "error_message": "[ENHANCEMENT] Assert causes panic. Instead, return a proper error.",
+      "span": "lib.rs:34:9 - 34:28",
+      "code_snippet": "assert!(amount > 0)",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 6,
+      "occurrence_index": 4,
+      "category_id": "Error Handling",
+      "vulnerability_id": "assert_violation",
+      "error_message": "[ENHANCEMENT] Assert causes panic. Instead, return a proper error.",
+      "span": "lib.rs:42:9 - 42:29",
+      "code_snippet": "assert!(amount >= 0)",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 7,
+      "occurrence_index": 5,
+      "category_id": "Error Handling",
+      "vulnerability_id": "assert_violation",
+      "error_message": "[ENHANCEMENT] Assert causes panic. Instead, return a proper error.",
+      "span": "lib.rs:44:9 - 44:35",
+      "code_snippet": "assert!(balance >= amount)",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 8,
+      "occurrence_index": 3,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "lib.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "tools",
+      "file_path": "tools/pricing-fixture/src/lib.rs"
+    },
+    {
+      "id": 9,
+      "occurrence_index": 1,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:25:24 - 25:83",
+      "code_snippet": "e.storage().instance().get(&symbol_short!(\"usdc\")).unwrap()",
+      "package": "tools",
+      "file_path": "tools/pricing-fixture/src/lib.rs"
+    },
+    {
+      "id": 10,
+      "occurrence_index": 2,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:37:30 - 37:90",
+      "code_snippet": "e.storage().instance().get(&symbol_short!(\"admin\")).unwrap()",
+      "package": "tools",
+      "file_path": "tools/pricing-fixture/src/lib.rs"
+    },
+    {
+      "id": 11,
+      "occurrence_index": 1,
+      "category_id": "Best Practices",
+      "vulnerability_id": "storage_change_events",
+      "error_message": "[ENHANCEMENT] Consider emiting an event when storage is modified",
+      "span": "lib.rs:36:5 - 36:69",
+      "code_snippet": "pub fn update(e: Env, asset: Asset, price: i128, timestamp: u64)",
+      "package": "tools",
+      "file_path": "tools/pricing-fixture/src/lib.rs"
+    },
+    {
+      "id": 12,
+      "occurrence_index": 4,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "lib.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 13,
+      "occurrence_index": 3,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:32:30 - 32:90",
+      "code_snippet": "e.storage().instance().get(&symbol_short!(\"admin\")).unwrap()",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 14,
+      "occurrence_index": 4,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:35:17 - 37:22",
+      "code_snippet": "Self::balance(e.clone(), to.clone())\n            .checked_add(amount)\n            .unwrap()",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 15,
+      "occurrence_index": 5,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:46:17 - 48:22",
+      "code_snippet": "Self::balance(e.clone(), to.clone())\n            .checked_add(amount)\n            .unwrap()",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 16,
+      "occurrence_index": 1,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "lib.rs:45:46 - 45:64",
+      "code_snippet": "(balance - amount)",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 17,
+      "occurrence_index": 2,
+      "category_id": "Best Practices",
+      "vulnerability_id": "storage_change_events",
+      "error_message": "[ENHANCEMENT] Consider emiting an event when storage is modified",
+      "span": "lib.rs:31:5 - 31:51",
+      "code_snippet": "pub fn mint(e: Env, to: Address, amount: i128)",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 18,
+      "occurrence_index": 3,
+      "category_id": "Best Practices",
+      "vulnerability_id": "storage_change_events",
+      "error_message": "[ENHANCEMENT] Consider emiting an event when storage is modified",
+      "span": "lib.rs:40:5 - 40:70",
+      "code_snippet": "pub fn transfer(e: Env, from: Address, to: Address, amount: i128)",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 19,
+      "occurrence_index": 1,
+      "category_id": "Best Practices",
+      "vulnerability_id": "token_interface_inference",
+      "error_message": "[ENHANCEMENT] This contract seems like a Token, consider implementing the Token Interface trait",
+      "span": "lib.rs:19:12 - 19:20",
+      "code_snippet": "decimals",
+      "package": "tools",
+      "file_path": "tools/local-fixture/src/lib.rs"
+    },
+    {
+      "id": 20,
+      "occurrence_index": 5,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "lib.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 21,
+      "occurrence_index": 6,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:92:5 - 92:55",
+      "code_snippet": "e.storage().instance().get(&Key::Binding).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 22,
+      "occurrence_index": 7,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:124:21 - 124:83",
+      "code_snippet": "Address::try_from_val(&e, &init_args.get(0).unwrap()).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 23,
+      "occurrence_index": 8,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:124:48 - 124:73",
+      "code_snippet": "init_args.get(0).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 24,
+      "occurrence_index": 1,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unused_return_enum",
+      "error_message": "[MINOR] If any of the variants (Ok/Err) is not used, the code could be simplified or it could imply a bug",
+      "span": "lib.rs:140:9 - 140:30",
+      "code_snippet": "Ok(binding(&e).asset)",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 25,
+      "occurrence_index": 2,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "lib.rs:192:12 - 192:74",
+      "code_snippet": "TokenClient::new(&e, &b.asset).balance(&to) - before != amount",
+      "package": "contracts",
+      "file_path": "contracts/adapter/src/lib.rs"
+    },
+    {
+      "id": 26,
+      "occurrence_index": 6,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "lib.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 27,
+      "occurrence_index": 3,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "math.rs:19:20 - 19:46",
+      "code_snippet": "12 + dd as i32 - nd as i32",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/math.rs"
+    },
+    {
+      "id": 28,
+      "occurrence_index": 4,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This exponentiation operation could overflow.",
+      "span": "math.rs:22:36 - 22:71",
+      "code_snippet": "10u128.pow(exponent.unsigned_abs())",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/math.rs"
+    },
+    {
+      "id": 29,
+      "occurrence_index": 5,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "sources.rs:16:8 - 16:33",
+      "code_snippet": "now - timestamp > max_age",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/sources.rs"
+    },
+    {
+      "id": 30,
+      "occurrence_index": 1,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "lib.rs:37:23 - 37:32",
+      "code_snippet": "push_back",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 31,
+      "occurrence_index": 2,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "lib.rs:57:14 - 57:23",
+      "code_snippet": "push_back",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 32,
+      "occurrence_index": 9,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:86:5 - 86:54",
+      "code_snippet": "e.storage().instance().get(&Key::Schema).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 33,
+      "occurrence_index": 10,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:92:5 - 92:57",
+      "code_snippet": "e.storage().instance().get(&Key::Authority).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 34,
+      "occurrence_index": 11,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:140:24 - 140:98",
+      "code_snippet": "Error::try_from(soroban_sdk::Error::from_contract_error(d.error)).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 35,
+      "occurrence_index": 12,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:186:27 - 186:76",
+      "code_snippet": "e.storage().instance().get(&Key::Config).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/pricing/src/lib.rs"
+    },
+    {
+      "id": 36,
+      "occurrence_index": 7,
+      "category_id": "Best Practices",
+      "vulnerability_id": "soroban_version",
+      "error_message": "[ENHANCEMENT] Use the latest version of Soroban",
+      "span": "lib.rs:1:1 - 1:1",
+      "code_snippet": "",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 37,
+      "occurrence_index": 1,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "blend.rs:149:17 - 149:57",
+      "code_snippet": "positions.collateral.get(r.config.index)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/blend.rs"
+    },
+    {
+      "id": 38,
+      "occurrence_index": 2,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "blend.rs:150:17 - 150:58",
+      "code_snippet": "positions.liabilities.get(r.config.index)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/blend.rs"
+    },
+    {
+      "id": 39,
+      "occurrence_index": 13,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "blend.rs:235:58 - 235:73",
+      "code_snippet": "c.pool.unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/blend.rs"
+    },
+    {
+      "id": 40,
+      "occurrence_index": 6,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "blend.rs:207:20 - 207:70",
+      "code_snippet": "floor.max(min_collateral) - (collateral - l.value)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/blend.rs"
+    },
+    {
+      "id": 41,
+      "occurrence_index": 7,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "blend.rs:221:28 - 221:35",
+      "code_snippet": "l.b - b",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/blend.rs"
+    },
+    {
+      "id": 42,
+      "occurrence_index": 8,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "blend.rs:249:25 - 249:93",
+      "code_snippet": "supply - mul_div(e, liabilities, 10_000_000, 9_999_999, true) - unit",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/blend.rs"
+    },
+    {
+      "id": 43,
+      "occurrence_index": 3,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "execution.rs:44:14 - 44:23",
+      "code_snippet": "push_back",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 44,
+      "occurrence_index": 14,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:100:22 - 100:54",
+      "code_snippet": "t.weights.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 45,
+      "occurrence_index": 9,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:107:47 - 107:74",
+      "code_snippet": "250 - c.max_debt_bps as i32",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 46,
+      "occurrence_index": 10,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This addition operation could overflow.",
+      "span": "execution.rs:116:9 - 116:33",
+      "code_snippet": "sum += i64::from(weight)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 47,
+      "occurrence_index": 15,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:132:28 - 132:60",
+      "code_snippet": "t.weights.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 48,
+      "occurrence_index": 11,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This addition operation could overflow.",
+      "span": "execution.rs:132:13 - 132:61",
+      "code_snippet": "r += i64::from(t.weights.get(i as u32).unwrap())",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 49,
+      "occurrence_index": 12,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This multiplication operation could overflow.",
+      "span": "execution.rs:142:9 - 142:86",
+      "code_snippet": "i128::from(residual(&storage::config(e).assets, t)) * i128::from(t.yield_bps)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 50,
+      "occurrence_index": 13,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This negation operation could overflow.",
+      "span": "execution.rs:151:9 - 151:15",
+      "code_snippet": "-value",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 51,
+      "occurrence_index": 16,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:169:42 - 169:74",
+      "code_snippet": "t.weights.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 52,
+      "occurrence_index": 14,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:167:19 - 168:60",
+      "code_snippet": "mark_value(e, prices, &h.asset, amount, false)\n            - mark_value(e, prices, &h.asset, h.debt, true)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 53,
+      "occurrence_index": 15,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:170:27 - 170:42",
+      "code_snippet": "(net - desired)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 54,
+      "occurrence_index": 16,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:172:31 - 172:69",
+      "code_snippet": "(h.supply - yield_limit(e, t, equity))",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 55,
+      "occurrence_index": 4,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "execution.rs:266:29 - 266:32",
+      "code_snippet": "set",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 56,
+      "occurrence_index": 17,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:260:29 - 260:65",
+      "code_snippet": "BPS - i128::from(c.max_slippage_bps)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 57,
+      "occurrence_index": 18,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:297:20 - 297:63",
+      "code_snippet": "pricing::spot(e, &s.token_out) - before_out",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 58,
+      "occurrence_index": 5,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "execution.rs:394:14 - 394:23",
+      "code_snippet": "push_back",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 59,
+      "occurrence_index": 19,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:351:9 - 351:30",
+      "code_snippet": "old - tokens.min(old)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 60,
+      "occurrence_index": 20,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:409:9 - 409:23",
+      "code_snippet": "before - after",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 61,
+      "occurrence_index": 21,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:411:9 - 411:23",
+      "code_snippet": "after - before",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 62,
+      "occurrence_index": 3,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "execution.rs:335:15 - 335:29",
+      "code_snippet": "map.get(index)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 63,
+      "occurrence_index": 22,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "execution.rs:442:8 - 442:57",
+      "code_snippet": "e.ledger().sequence() - s.window_ledger >= 17_280",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 64,
+      "occurrence_index": 23,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:450:33 - 450:49",
+      "code_snippet": "(before - after)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 65,
+      "occurrence_index": 6,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "execution.rs:503:31 - 503:34",
+      "code_snippet": "set",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 66,
+      "occurrence_index": 24,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:490:35 - 490:52",
+      "code_snippet": "(h.debt - h.spot)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 67,
+      "occurrence_index": 25,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:496:36 - 496:73",
+      "code_snippet": "pricing::spot(e, &s.token_out) - spot",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 68,
+      "occurrence_index": 4,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "execution.rs:502:34 - 502:68",
+      "code_snippet": "purchases.get(s.token_out.clone())",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 69,
+      "occurrence_index": 26,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:568:24 - 568:40",
+      "code_snippet": "h.supply - limit",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 70,
+      "occurrence_index": 17,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:715:21 - 715:52",
+      "code_snippet": "c.assets.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 71,
+      "occurrence_index": 18,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:721:21 - 721:47",
+      "code_snippet": "old.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 72,
+      "occurrence_index": 19,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:782:28 - 782:54",
+      "code_snippet": "old.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 73,
+      "occurrence_index": 27,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "execution.rs:790:26 - 790:48",
+      "code_snippet": "previous.debt - h.debt",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 74,
+      "occurrence_index": 5,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "execution.rs:789:26 - 789:56",
+      "code_snippet": "purchases.get(h.asset.clone())",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 75,
+      "occurrence_index": 20,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:822:17 - 822:70",
+      "code_snippet": "before.iter().position(|h| h.asset == asset).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 76,
+      "occurrence_index": 21,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:823:17 - 823:39",
+      "code_snippet": "before.get(i).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 77,
+      "occurrence_index": 22,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:824:17 - 824:38",
+      "code_snippet": "after.get(i).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 78,
+      "occurrence_index": 23,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:841:17 - 841:70",
+      "code_snippet": "before.iter().position(|h| h.asset == asset).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 79,
+      "occurrence_index": 24,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:842:17 - 842:39",
+      "code_snippet": "before.get(i).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 80,
+      "occurrence_index": 25,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "execution.rs:843:17 - 843:38",
+      "code_snippet": "after.get(i).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 81,
+      "occurrence_index": 28,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This multiplication operation could overflow.",
+      "span": "execution.rs:868:27 - 868:32",
+      "code_snippet": "i * 2",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 82,
+      "occurrence_index": 29,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "execution.rs:869:27 - 869:36",
+      "code_snippet": "i * 2 + 1",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/execution.rs"
+    },
+    {
+      "id": 83,
+      "occurrence_index": 30,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This multiplication operation could overflow.",
+      "span": "fees.rs:30:21 - 30:66",
+      "code_snippet": "i128::from(f.management_bps) * i128::from(dt)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/fees.rs"
+    },
+    {
+      "id": 84,
+      "occurrence_index": 31,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "fees.rs:31:23 - 31:57",
+      "code_snippet": "BPS * i128::from(YEAR) - rate_time",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/fees.rs"
+    },
+    {
+      "id": 85,
+      "occurrence_index": 32,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This addition operation could overflow.",
+      "span": "fees.rs:44:5 - 44:21",
+      "code_snippet": "s.last_fee += dt",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/fees.rs"
+    },
+    {
+      "id": 86,
+      "occurrence_index": 33,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "fees.rs:54:16 - 54:35",
+      "code_snippet": "(equity - baseline)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/fees.rs"
+    },
+    {
+      "id": 87,
+      "occurrence_index": 34,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This multiplication operation could overflow.",
+      "span": "fees.rs:60:26 - 60:63",
+      "code_snippet": "i128::from(f.performance_bps) * SCALE",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/fees.rs"
+    },
+    {
+      "id": 88,
+      "occurrence_index": 26,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "math.rs:51:5 - 54:18",
+      "code_snippet": "rem.mul(&U256::from_u128(e, scale as u128))\n        .div(&U256::from_u128(e, d as u128))\n        .to_u128()\n        .unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/math.rs"
+    },
+    {
+      "id": 89,
+      "occurrence_index": 7,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "pricing.rs:46:14 - 46:17",
+      "code_snippet": "set",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 90,
+      "occurrence_index": 6,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "pricing.rs:35:22 - 35:53",
+      "code_snippet": "prices.0.get(a.address.clone())",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 91,
+      "occurrence_index": 35,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "pricing.rs:55:9 - 55:60",
+      "code_snippet": "10i128.pow(a.decimals) * (PRICE_SCALE / 10_000_000)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 92,
+      "occurrence_index": 1,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "divide_before_multiply",
+      "error_message": "[MEDIUM] Division before multiplication might result in a loss of precision",
+      "span": "pricing.rs:55:34 - 55:60",
+      "code_snippet": "(PRICE_SCALE / 10_000_000)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 93,
+      "occurrence_index": 27,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "pricing.rs:97:23 - 97:82",
+      "code_snippet": "c.assets.iter().position(|a| a.address == address).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 94,
+      "occurrence_index": 28,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "pricing.rs:98:25 - 98:49",
+      "code_snippet": "result.get(idx).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 95,
+      "occurrence_index": 8,
+      "category_id": "DoS",
+      "vulnerability_id": "dos_unexpected_revert_with_storage",
+      "error_message": "[MEDIUM] This storage (vector or map) operation is called without access control",
+      "span": "pricing.rs:93:19 - 93:28",
+      "code_snippet": "push_back",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 96,
+      "occurrence_index": 7,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "pricing.rs:94:21 - 94:44",
+      "code_snippet": "positions.supply.get(i)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 97,
+      "occurrence_index": 8,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "pricing.rs:95:30 - 95:57",
+      "code_snippet": "positions.collateral.get(i)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 98,
+      "occurrence_index": 9,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "pricing.rs:96:21 - 96:49",
+      "code_snippet": "positions.liabilities.get(i)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/pricing.rs"
+    },
+    {
+      "id": 99,
+      "occurrence_index": 29,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "storage.rs:30:5 - 30:54",
+      "code_snippet": "e.storage().instance().get(&Key::Config).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 100,
+      "occurrence_index": 30,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "storage.rs:37:31 - 37:80",
+      "code_snippet": "e.storage().instance().get(&Key::Config).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 101,
+      "occurrence_index": 31,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "storage.rs:38:27 - 38:65",
+      "code_snippet": "c.get(symbol_short!(\"admin\")).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 102,
+      "occurrence_index": 10,
+      "category_id": "Authorization",
+      "vulnerability_id": "unsafe_map_get",
+      "error_message": "[MEDIUM] Unsafe access on Map, method could panic.",
+      "span": "storage.rs:38:27 - 38:56",
+      "code_snippet": "c.get(symbol_short!(\"admin\"))",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 103,
+      "occurrence_index": 32,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "storage.rs:42:5 - 42:53",
+      "code_snippet": "e.storage().instance().get(&Key::State).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 104,
+      "occurrence_index": 33,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "storage.rs:64:5 - 64:54",
+      "code_snippet": "e.storage().instance().get(&Key::Schema).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 105,
+      "occurrence_index": 36,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "storage.rs:139:5 - 139:23",
+      "code_snippet": "a.amount -= amount",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/storage.rs"
+    },
+    {
+      "id": 106,
+      "occurrence_index": 37,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "token.rs:34:36 - 34:48",
+      "code_snippet": "old - amount",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/token.rs"
+    },
+    {
+      "id": 107,
+      "occurrence_index": 38,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "token.rs:54:5 - 54:23",
+      "code_snippet": "s.supply -= amount",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/token.rs"
+    },
+    {
+      "id": 108,
+      "occurrence_index": 34,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "upgrade.rs:107:49 - 107:98",
+      "code_snippet": "e.storage().instance().get(&Key::Config).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/upgrade.rs"
+    },
+    {
+      "id": 109,
+      "occurrence_index": 39,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "lib.rs:151:8 - 151:52",
+      "code_snippet": "pricing::spot(e, &c.usdc) - before != assets",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 110,
+      "occurrence_index": 35,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:196:16 - 196:64",
+      "code_snippet": "held.iter().find(|h| h.asset == c.usdc).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 111,
+      "occurrence_index": 40,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "lib.rs:201:47 - 201:65",
+      "code_snippet": "assets - usdc.spot",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 112,
+      "occurrence_index": 41,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "lib.rs:204:57 - 204:74",
+      "code_snippet": "s.supply - shares",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 113,
+      "occurrence_index": 42,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "lib.rs:205:23 - 205:49",
+      "code_snippet": "(s.window_equity - assets)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 114,
+      "occurrence_index": 36,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:266:16 - 266:64",
+      "code_snippet": "held.iter().find(|h| h.asset == c.usdc).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 115,
+      "occurrence_index": 43,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "lib.rs:294:23 - 294:89",
+      "code_snippet": "a - mul_div(e, debt, BPS, i128::from(c.max_debt_bps), true) - unit",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 116,
+      "occurrence_index": 44,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This operation could overflow or underflow.",
+      "span": "lib.rs:316:12 - 316:67",
+      "code_snippet": "pricing::spot(&e, &config.usdc) - before != SEED_ASSETS",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 117,
+      "occurrence_index": 37,
+      "category_id": "Error Handling",
+      "vulnerability_id": "unsafe_unwrap",
+      "error_message": "[MEDIUM] Unsafe usage of `unwrap`",
+      "span": "lib.rs:684:27 - 684:56",
+      "code_snippet": "minima.get(i as u32).unwrap()",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 118,
+      "occurrence_index": 1,
+      "category_id": "MEV",
+      "vulnerability_id": "front_running",
+      "error_message": "[MEDIUM] The transferred amount should be checked against a minimum to prevent front-running",
+      "span": "lib.rs:690:17 - 694:18",
+      "code_snippet": "TokenClient::new(&e, &h.asset).transfer(\n                    &e.current_contract_address(),\n                    &receiver,\n                    &amount,\n                )",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 119,
+      "occurrence_index": 45,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "lib.rs:677:62 - 677:79",
+      "code_snippet": "s.supply - shares",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 120,
+      "occurrence_index": 46,
+      "category_id": "Arithmetic",
+      "vulnerability_id": "integer_overflow_or_underflow",
+      "error_message": "[CRITICAL] This subtraction operation could underflow.",
+      "span": "lib.rs:678:56 - 678:73",
+      "code_snippet": "s.supply - shares",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 121,
+      "occurrence_index": 1,
+      "category_id": "Best Practices",
+      "vulnerability_id": "avoid_vec_map_input",
+      "error_message": "[MEDIUM] Avoid accepting soroban_sdk::Vec or Map parameters without validating their contents.",
+      "span": "lib.rs:713:31 - 713:51",
+      "code_snippet": "owners: Vec<Address>",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 122,
+      "occurrence_index": 2,
+      "category_id": "Best Practices",
+      "vulnerability_id": "avoid_vec_map_input",
+      "error_message": "[MEDIUM] Avoid accepting soroban_sdk::Vec or Map parameters without validating their contents.",
+      "span": "lib.rs:713:53 - 713:75",
+      "code_snippet": "spenders: Vec<Address>",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 123,
+      "occurrence_index": 3,
+      "category_id": "Best Practices",
+      "vulnerability_id": "avoid_vec_map_input",
+      "error_message": "[MEDIUM] Avoid accepting soroban_sdk::Vec or Map parameters without validating their contents.",
+      "span": "lib.rs:658:9 - 658:26",
+      "code_snippet": "minima: Vec<i128>",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 124,
+      "occurrence_index": 4,
+      "category_id": "Best Practices",
+      "vulnerability_id": "storage_change_events",
+      "error_message": "[ENHANCEMENT] Consider emiting an event when storage is modified",
+      "span": "lib.rs:713:5 - 713:76",
+      "code_snippet": "pub fn extend_ttl(e: Env, owners: Vec<Address>, spenders: Vec<Address>)",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    },
+    {
+      "id": 125,
+      "occurrence_index": 2,
+      "category_id": "Best Practices",
+      "vulnerability_id": "token_interface_inference",
+      "error_message": "[ENHANCEMENT] This contract seems like a Token, consider implementing the Token Interface trait",
+      "span": "lib.rs:373:12 - 373:19",
+      "code_snippet": "balance",
+      "package": "contracts",
+      "file_path": "contracts/vault/src/lib.rs"
+    }
+  ]
+}
