@@ -174,7 +174,7 @@ This scan does not repeat A1-01 to A1-05, A1-07, A1-10 and A1-11. The subtractio
 
 ## Review 3: Scout, 2026-12-10
 
-All 120 findings were checked against the code at `dba7b70`. None of them allows funds to be taken or roles to be seized. Two of them led to a code change in the next release: findings 46 and 68, both under S1-01. The others led to none. The settings described under reviews 1 and 2 decide most of the findings: an arithmetic overflow makes the call fail, and a failed call changes nothing. Sixteen findings are in the two test fixtures under `tools/` (S1-13). The response to each finding, by the `id` the report gives it, is in [2026-12-10-scout-1-responses.md](2026-12-10-scout-1-responses.md).
+All 120 findings were checked against the code at `dba7b70`. We judged 118 of them not a defect; the other two, findings 46 and 68, are accurate, cannot lose funds, and were changed in the next release. None of them allows funds to be taken or roles to be seized. Two of them led to a code change in the next release: findings 46 and 68, both under S1-01. The others led to none. The settings described under reviews 1 and 2 decide most of the findings: an arithmetic overflow makes the call fail, and a failed call changes nothing. Sixteen findings are in the two test fixtures under `tools/` (S1-13). The response to each finding, by the `id` the report gives it, is in [2026-12-10-scout-1-responses.md](2026-12-10-scout-1-responses.md).
 
 | ID | Detector | Findings | Status | Finding |
 | --- | --- | --- | --- | --- |
@@ -276,7 +276,7 @@ Finding 68 (`contracts/vault/src/execution.rs:618`): Acknowledged. `last_executi
 
 ## Review 4: Scout, 2026-12-10
 
-All 126 findings were checked against the code at `7ad4226`. None of them allows funds to be taken or roles to be seized, and none led to a code change. S2-01 to S2-13 repeat the detectors of S1-01 to S1-13; S2-14 is new. Of the 126 findings, 63 are in functions unchanged since review 3 and keep its response, 45 are in functions that changed and were read again, and 18 are new. The two settings described under reviews 1 and 2 apply here as well. The response to each finding is in [2026-12-10-scout-2-responses.md](2026-12-10-scout-2-responses.md).
+All 126 findings were checked against the code at `7ad4226`. We judged all 126 not a defect. None of them allows funds to be taken or roles to be seized, and none led to a code change. S2-01 to S2-13 repeat the detectors of S1-01 to S1-13; S2-14 is new. Of the 126 findings, 63 are in functions unchanged since review 3 and keep its response, 45 are in functions that changed and were read again, and 18 are new. The two settings described under reviews 1 and 2 apply here as well. The response to each finding is in [2026-12-10-scout-2-responses.md](2026-12-10-scout-2-responses.md).
 
 This scan no longer reports twelve findings of review 3, among them findings 46 and 68: their lines were changed ([`9f34f69`](https://github.com/Etesia-Research/stellar_vault/commit/9f34f69), [`e186627`](https://github.com/Etesia-Research/stellar_vault/commit/e186627)). The twelve are listed at the end of the response file.
 
