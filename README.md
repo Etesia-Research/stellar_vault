@@ -67,7 +67,7 @@ To read one:
 | tRESERVE, testnet stand-in for USTRY | [CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7](https://stellar.expert/explorer/testnet/contract/CCOF6WEYQQUFIMR4SEVELW4AGZAOYMGZCYCQVXN7AFGWZXXVEDPXQ5K7) |
 
 These are the Tranche 2 vaults. All their ids, roles, limits and code hashes are in the [deployment manifest](deploy/testnet/pre-2026-12-16-reset.json).
-The upgradable revision is deployed on testnet as a separate vault, at release `v0.2.0-rc.1`; its manifest is [`deploy/testnet/t3-vault.json`](deploy/testnet/t3-vault.json).
+The upgradable revision is deployed on testnet as a separate vault, at release `v0.2.0-rc.2`, reached by upgrade of the `v0.2.0-rc.1` contracts at the same addresses; its manifest is [`deploy/testnet/t3-vault-r2.json`](deploy/testnet/t3-vault-r2.json).
 
 ### Deployed code
 
