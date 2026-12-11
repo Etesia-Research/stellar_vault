@@ -172,9 +172,10 @@ deposit. Release `v0.2.0-rc.1` was deployed on testnet by
 `scripts/testnet-release.py`, which checks each downloaded asset against
 `deploy/releases/SHA256SUMS`, uploads it as it is, deploys by hash and compares
 `config()` with its input; the result is `deploy/testnet/t3-vault.json`. That manifest
-records release `v0.2.0-rc.1` and schema 1. `scripts/testnet-release-2.py` is the script for moving that
-deployment to release `v0.2.0-rc.2`: it upgrades the pricing provider and the vault to the release assets, checked
-against the same file, migrates the vault and deploys the DeFindex adapter. The
+records release `v0.2.0-rc.1` and schema 1. `scripts/testnet-release-2.py` moved that
+deployment to release `v0.2.0-rc.2`: it upgraded the pricing provider and the vault to the release assets, checked
+against the same file, migrated the vault and deployed the DeFindex adapter; the result is
+`deploy/testnet/t3-vault-r2.json`, which records release `v0.2.0-rc.2` and schema 2. The
 earlier testnet vaults were deployed by `scripts/testnet-deploy.py vaults` from the
 optimized WASM built by `scripts/check.sh` ([local RPC guide](local-rpc.md)) into
 `deploy/testnet/pre-2026-12-16-reset.json`.

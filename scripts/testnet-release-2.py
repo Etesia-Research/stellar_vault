@@ -462,7 +462,7 @@ def manifest(yes):
                      "usdc_note": "Testnet only: the provider's usdc is the base key of the stand-in's Reflector feed, not the vault's USDC; the vault never asks the provider for USDC"},
         "adapter": adapter,
         "defindex": None if v is None else {
-            "factory": DFX_FACTORY, "factory_code": code_of(DFX_FACTORY), "vault": v, "vault_code": dcode, "name": DFX_NAME, "symbol": DFX_SYMBOL,
+            "factory": DFX_FACTORY, "factory_code": code_of(DFX_FACTORY), "vault": v, "vault_code": dcode, "name": view(v, "name"), "symbol": view(v, "symbol"),
             "roles": {m.removeprefix("get_"): view(v, m) for m in ROLE_VIEWS.values()}, "assets": assets,
             "mainnet_pins": {"factory": stack.pinned("defindex_factory_b0fe36b2.wasm"), "vault": stack.pinned("defindex_vault_ae3409a4.wasm")},
             "note": "Created through the official DeFindex testnet factory. The factory and vault code on testnet differ from the mainnet hashes pinned in fixtures/wasm; "
