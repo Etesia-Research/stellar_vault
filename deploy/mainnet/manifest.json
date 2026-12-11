@@ -217,7 +217,7 @@
   "test_short": {
     "label": "values for the test short of task D9-13",
     "size_bps_of_equity": 200,
-    "etesia_deposit_usdc": 500,
+    "etesia_deposit_usdc": 250,
     "withdraw_while_short_usdc": 5,
     "depositor": null
   },
