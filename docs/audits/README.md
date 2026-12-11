@@ -17,6 +17,12 @@ Statuses:
 | 3 | 2026-12-10 | Scout 0.3.17 (CoinFabrik) | Automated static analysis | `contracts/vault`, `contracts/adapter`, `contracts/pricing`, `tools/local-fixture`, `tools/pricing-fixture` at `master` [`dba7b70`](https://github.com/Etesia-Research/stellar_vault/commit/dba7b70) | 43 critical, 58 medium, 1 minor, 18 enhancement | [2026-12-10-scout-1.md](2026-12-10-scout-1.md), [2026-12-10-scout-1.json](2026-12-10-scout-1.json) |
 | 4 | 2026-12-10 | Scout 0.3.17 (CoinFabrik) | Automated static analysis | `contracts/vault`, `contracts/adapter`, `contracts/pricing`, `tools/local-fixture`, `tools/pricing-fixture` at `master` [`7ad4226`](https://github.com/Etesia-Research/stellar_vault/commit/7ad4226) | 46 critical, 60 medium, 1 minor, 19 enhancement | [2026-12-10-scout-2.md](2026-12-10-scout-2.md), [2026-12-10-scout-2.json](2026-12-10-scout-2.json) |
 
+## Threat model
+
+The [STRIDE threat model](2026-12-11-stride-threat-model.md) of the vault, the pricing provider and the adapter follows the [Stellar STRIDE template](https://developers.stellar.org/docs/build/security-docs/threat-modeling/STRIDE-template). It describes the contracts at `master` [`c7bd9bc`](https://github.com/Etesia-Research/stellar_vault/commit/c7bd9bc), with the statuses brought up to date on 2026-12-11. Unlike the reports above, it is our own document and we keep it current.
+
+It holds 83 issues: 20 Mitigated, 46 Intended design, 7 Acknowledged and 10 Open. No Open issue is rated High: six are Medium and four are Low. Each issue gives its severity, its status and its remediations.
+
 ## Review 1: Almanax, 2026-12-10
 
 All twelve findings were checked against the code. None of them allows funds to be taken or roles to be seized. Two settings decide several of the findings:
