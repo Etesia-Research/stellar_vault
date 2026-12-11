@@ -1,5 +1,5 @@
 {
-  "label": "Mainnet manifest for task D7-22. Its values are approved by the user; the operations account is still to be entered. Not a deployment or activation record: no transaction was signed to produce it and nothing is deployed. A null is a value that is not known yet.",
+  "label": "Mainnet manifest for task D7-22. Its values are approved by the user. Not a deployment or activation record: no transaction was signed to produce it and nothing is deployed. A null is a value that is not known yet.",
   "status": "values approved, not deployed",
   "network_epoch": "mainnet",
   "passphrase": "Public Global Stellar Network ; September 2015",
@@ -209,7 +209,7 @@
       "max_health_bps": 17500
     }
   },
-  "uploader": null,
+  "uploader": "GA6LXX262MMPCKGHJVB5MKYFUMYKFKZRJHFX65GPYOMB2GZT2CTK5CJP",
   "seed": {
     "usdc": 1,
     "payer": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64"
@@ -219,7 +219,7 @@
     "size_bps_of_equity": 200,
     "etesia_deposit_usdc": 250,
     "withdraw_while_short_usdc": 5,
-    "depositor": null
+    "depositor": "GA6LXX262MMPCKGHJVB5MKYFUMYKFKZRJHFX65GPYOMB2GZT2CTK5CJP"
   },
   "blend": {
     "pool": "CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO",
@@ -312,8 +312,7 @@
     "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR": "stellar-asset"
   },
   "open": [
-    "provider.id, vaults.flagship.id, vaults.flagship.ledger and their code entries: written at the deployment",
-    "uploader and test_short.depositor: the Etesia operations account that sends the two uploads, deposits and withdraws"
+    "provider.id, vaults.flagship.id, vaults.flagship.ledger and their code entries: written at the deployment"
   ],
   "read_ledgers": {
     "first": 65942288,

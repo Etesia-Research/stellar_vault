@@ -54,7 +54,7 @@
     }
   ],
   "provider": {
-    "id": null,
+    "id": "CC4MRPYSNMNTDUU4ACDLSGUZ23VYKWFOLUQ2VL4X36QODH5JN2OCJ5PC",
     "authority": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64",
     "locked": false,
     "schema_version": 1,
@@ -141,8 +141,8 @@
   },
   "vaults": {
     "flagship": {
-      "id": null,
-      "ledger": null,
+      "id": "CC7UMPGTK5WLCIRWGCIWVGAPL6NIKE2GWKPSKPTZKEZS6EAJZE7JSYJC",
+      "ledger": 6197162,
       "locked": false,
       "schema_version": 2,
       "salt": "afac4f53f973f92475c97e260761b98edafaf12e6d0c5e50f6eb4d40a8c04d10",
@@ -218,7 +218,7 @@
       "max_health_bps": 17500
     }
   },
-  "uploader": null,
+  "uploader": "GAQKH3PL27IA7HE4NXFAXCUYI2POXVYVEDZOZUTXYWZEYCPDD5CRDUVY",
   "seed": {
     "usdc": 1,
     "payer": "GANMYDV6HZP2PM47E6HC5FFN5MNGGWHWWME4IBRFRAWXGHGWUK2MMB64"
@@ -250,7 +250,6 @@
   },
   "code_ledger": 6191450,
   "open": [
-    "provider.id, vaults.flagship.id and vaults.flagship.ledger: written at the rehearsal",
-    "uploader: the testnet account that sends the two uploads"
+    "provider.id, vaults.flagship.id and vaults.flagship.ledger: written at the rehearsal"
   ]
 }
