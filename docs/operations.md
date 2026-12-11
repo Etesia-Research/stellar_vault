@@ -16,7 +16,7 @@ A refused call has no transaction: its rehearsal is the RPC's simulation answer 
 
 ## 1. Rules for every procedure
 
-1. Every mainnet transaction is approved by the user before it is sent.
+1. Every mainnet transaction is approved by Etesia before it is sent.
 2. Every transaction the cold wallet signs follows [Cold wallet signing](mainnet-signing.md). This page does not repeat it.
 3. The cold wallet is the source account of its own calls.
 4. A call signed by hand with the executor account is made only between two keeper cycles, never during one. The keeper signs from the same account; a hand call sent while a cycle is building its transaction takes the account sequence, and the keeper's transaction is then never included and expires. The keeper rebuilds at its next cycle with no operator step.
@@ -44,7 +44,7 @@ The guardian cannot unpause: `Resume` is an admin announcement that applies afte
 
 **Custody.** Each role is a Stellar account address. A contract authorization by a Stellar account is checked against its classic signers and medium threshold ([Stellar authorization](https://developers.stellar.org/docs/learn/fundamentals/contract-development/authorization#stellar-account)), so a role can become an m-of-n account later without changing its address (section 12). The cold wallet's key is held on a hardware device, used through Varial. The executor's key lives only in the keeper service, which has no public endpoint. Every mainnet role key is new; no testnet key is used on mainnet. A procedure for a lost key exists in the private custody record; it is not published here.
 
-Rehearsal: testnet, the cold wallet's device signed a contract authorization (`3c95e99b3b6d789bf7fcb7b85095c18110629cd106b02a86412799b8c6d3ca64`, ledger 6176266) and a contract creation (`858cdee091fe20353f49c4ca9388d7ac81a9e73e820c23f0c3980c3a7e44cf30`, ledger 6176342), each with the cold wallet as source.
+Rehearsal: on testnet the cold wallet's device signed a contract authorization and a contract creation, each with the cold wallet as source; the receipts are in the private custody record.
 
 ## 3. Monitoring that the procedures rely on
 
@@ -53,10 +53,12 @@ The monitor runs against the mainnet contracts from the deployment. The alerts n
 | Alert | Opens when |
 | --- | --- |
 | A2 | No readable target, a target older than its limit, or a target epoch ahead of the clock |
+| A4 | The vault is paused |
 | A5 | A vault view (`state`, `config`, `total_assets`, `holdings`) fails; the message names the contract that raised the error |
 | A6, A34 | A vault mark, or the Blend pool oracle's price, is older than its level |
 | A7 | A pinned contract's code hash differs from the manifest |
 | A8 | The aggregator's `config()` differs from the manifest |
+| A10 | A contract's instance or code lives fewer ledgers than its level |
 | A13 | A keeper journal alert; a halt stays open until it is cleared |
 | A16 to A20, A23 to A25, A31 | Health, debt, exits, utilisation, borrow rate, pool status and settings, open auction, debt above the published short |
 | A26 | `pending_change()` is not null |
@@ -88,17 +90,17 @@ The DeFindex part follows the test short (section 5) and comes before the public
 
 1. Deploy the adapter with USDC and the vault, no parent. Read `asset()` USDC, `vault()` this vault, `parent()` refused with 401. The constructor accepts any vault address, so this read is what shows the adapter is this vault's.
 2. Create the DeFindex vault through the official factory, upgradable, with the adapter as its only strategy, no deposit in the same call, fee 0, and the roles of section 2.
-3. **Check before `bind`:** the DeFindex vault's code hash is the pinned one; its strategy list reads this adapter; its roles and its fee (`get_fees`) are as set in step 2. Then the cold wallet calls the adapter's `bind(parent)` once. The binding is permanent: a second call reverts with 418, and a `bind` not made before the lock cannot be made after it.
+3. **Check before `bind`:** the DeFindex vault's code hash is the pinned one; its strategy list reads this adapter; its roles and its fee (`get_fees`) are as set in step 2. Then the cold wallet calls the adapter's `bind(parent)` once. The binding is permanent: a second call reverts with 418. `bind` has no lock check: it needs only the vault's upgrade authority and an adapter not yet bound, so it is made and read back before the lock.
 4. Read `parent()` the DeFindex vault. Make one DeFindex deposit and one `Invest` (Rebalance Manager), read the adapter's `balance`, and add the adapter and the DeFindex vault's code to the manifest.
 
-Rehearsal: testnet, release `v0.2.0-rc.1`: pricing deploy `935bc3b23efa5db408260579f9384ff7b53c8b1801a5ef3290ed142f31c3fe4c`, ledger 6175033; vault deploy with the seed `2c937ffd22dcfd64e80beb96aa1c57cc8107827c477d8ea9592ec80bb71f1a78`, ledger 6175043. DeFindex part: adapter deploy `e41340c556d3eec0235889ee9dbadac94ebb1db6c09419996cfefe1b7035ae73`, ledger 6191368; DeFindex vault creation `955abb3c1052b47a7342b06344c2dfcce7ff1076342ff4b22a3fecc3e0c05fb4`, ledger 6191370; `bind` `b4346c2071d018f2e99092e41ba617f043bc298af9a2ef374b9d36e38f5d2a12`, ledger 6191372; on the rehearsal instance, `bind` `c6e450d93cef313c0788dd3f5c2f9904376e2c5ded369b3411328539099eba66`, ledger 6192238. The testnet transactions were signed by a software key; the device's signature is the rehearsal of section 2.
+Rehearsal: testnet, release `v0.2.0-rc.1`: pricing deploy `935bc3b23efa5db408260579f9384ff7b53c8b1801a5ef3290ed142f31c3fe4c`, ledger 6175033; vault deploy with the seed `2c937ffd22dcfd64e80beb96aa1c57cc8107827c477d8ea9592ec80bb71f1a78`, ledger 6175043. DeFindex part: adapter deploy `e41340c556d3eec0235889ee9dbadac94ebb1db6c09419996cfefe1b7035ae73`, ledger 6191368; DeFindex vault creation `955abb3c1052b47a7342b06344c2dfcce7ff1076342ff4b22a3fecc3e0c05fb4`, ledger 6191370; `bind` `b4346c2071d018f2e99092e41ba617f043bc298af9a2ef374b9d36e38f5d2a12`, ledger 6191372; on the rehearsal instance, `bind` `c6e450d93cef313c0788dd3f5c2f9904376e2c5ded369b3411328539099eba66`, ledger 6192238. The testnet transactions were signed by a software key.
 
 ## 5. The test short
 
 One test short, opened and closed whatever the signal says, on the seed and Etesia's own deposits, right after the deployment and before the public offer in the Builder and through DeFindex. Its size, Etesia's deposit and `max_debt_bps` are the three values approved together in the manifest. Every item is labelled as a test in the evidence.
 
 1. Etesia's deposit: `deposit_bounded` signed by an Etesia account, a direct contract call.
-2. Compare the share supply with the balances of the vault (the seed) and of Etesia's accounts. If any other account holds shares, stop and wait for the user's decision. Repeat the comparison after each execute and at the close; a later third-party deposit is recorded and reported.
+2. Compare the share supply with the balances of the vault (the seed) and of Etesia's accounts. If any other account holds shares, stop and wait for Etesia's decision. Repeat the comparison after each execute and at the close; a later third-party deposit is recorded and reported.
 3. Set `ETESIA_TEST_SHORT_BPS` to the approved size on the keeper service and redeploy it. The keeper publishes a labelled test target and opens the short: Collateral, Borrow and the swap of the borrowed XLM, in slices one `cooldown` apart.
 4. The swap of the borrowed XLM passes only while the venue's price is within the keeper's all-in budget against the marks (90 bps). Outside it the keeper keeps the XLM in spot and tries again at its next cycle; the vault is then not yet net short.
 5. After each execute: the keeper's reconciliation of holdings, debt and collateral equals the vault's and the pool's reads; record the risk daemon's readings and the level file in force.
@@ -141,21 +143,21 @@ Every call below is the upgrade authority's (`authority()`).
 
 1. Upload the code if no entry exists for the hash (`--optimize=false`, so the hash stays the asset's).
 2. `upgrade(new_wasm_hash)`.
-3. When the release changes the schema, `migrate(config)` right after, in the next transaction. Between the two, `config()` refuses with error 22 (`Schema`) and the vault cannot serve. `migrate` removes the stored target; A2 shows until the keeper publishes again.
+3. When the release changes the schema, `migrate(config)` right after, in the next transaction. Between the two, `config()` refuses with error 22 (`Schema`) and the vault cannot serve. `migrate` removes the stored target when it migrates from schema 1, or when the new configuration changes the assets, `borrowing`, `max_debt_bps`, `pool` or `pool_assets`; A2 then shows until the keeper publishes again.
 4. When the release keeps the schema, there is no `migrate`.
 5. Compare with the saved state: equal balances, shares, supply, allowances, pool positions, pending change, `locked`, `authority` and every `State` field but `version`; `State.version` and `schema_version()` one higher and `Config` equal to the old one plus the additions, only when `migrate` ran; the code hash the asset's. `total_assets` is recorded, not compared as equal: it follows the feed rounds and the pool's interest.
 6. Monitor: A7 opens with both hashes, and A32 for `executable_update`, `upgrade` and `migrate`. Write the manifest for the new release, pin it, see A7 closed. The A32 events close by themselves.
 
 The pricing contract is upgraded the same way (`upgrade`, then `migrate` only when its schema rises); its marks are compared on the same feed round and its `config_hash` read.
 
-Rehearsal: testnet, flagship, release 1 to release 2 with the new keeper deployed first and idle on the schema mismatch (deployment of quant `736c4c8`), no debt and no collateral: pricing `upgrade` `f1be6ecef0bbd8faa4c7a44e7e944d8f9b58b4202741bda0f3d66600cd345c38` (6191181); vault upload `483162c43f4510f9f9fb9f21e6a80f87939cfcdcfdf555aa5cde1fb3a0b88e61` (6191193), `upgrade` `8dc1423eba4234594e4c302983d959bfc453c78ff9dab118537b4d65a0f959d8` (6191197), `migrate` `6891023b90db8f4d8638089310792186050fcb31cf6f7717ce7f9a527bc5188d` (6191200). Rehearsal instance with an open position: `upgrade` `50bcb2d86f6660379be15ca44da8915e7982deb3a5eebd5ceffbee84f58f3f22` (6192222), `migrate` `657f8d4a1989699e80853d5dd114d91469ed4b03eb3e479718b05a743ae6736f` (6192224), state compared row by row.
+Rehearsal: testnet, flagship, release 1 to release 2 with the new keeper deployed first and idle on the schema mismatch, no debt and no collateral: pricing `upgrade` `f1be6ecef0bbd8faa4c7a44e7e944d8f9b58b4202741bda0f3d66600cd345c38` (6191181); vault upload `483162c43f4510f9f9fb9f21e6a80f87939cfcdcfdf555aa5cde1fb3a0b88e61` (6191193), `upgrade` `8dc1423eba4234594e4c302983d959bfc453c78ff9dab118537b4d65a0f959d8` (6191197), `migrate` `6891023b90db8f4d8638089310792186050fcb31cf6f7717ce7f9a527bc5188d` (6191200). Rehearsal instance with an open position: `upgrade` `50bcb2d86f6660379be15ca44da8915e7982deb3a5eebd5ceffbee84f58f3f22` (6192222), `migrate` `657f8d4a1989699e80853d5dd114d91469ed4b03eb3e479718b05a743ae6736f` (6192224), state compared row by row.
 
 ## 8. A fix release
 
 1. A new tag on the fixed commit; the release workflow publishes the three assets and the source archive; the hashes are appended to `deploy/releases/SHA256SUMS`. A new tag gives new hashes even with unchanged contract code, because the build records the tag and the source archive.
    Two rules are active on the vault repository: one refuses a force push or a deletion of `master`, one refuses a move or a deletion of a `v*` tag. A wrong release tag therefore needs a new tag name.
 2. **A fix that puts no funds at risk:** tag, scan, rehearse on testnet, upgrade.
-3. **A fix that puts funds at risk**, in this order: the guardian pauses (section 10); the fix commit is pushed to the public repository; both scans run on it; tag; attested release; testnet rehearsal; the user's approval; mainnet upgrade; read-back; `Resume` through the timelock. Trading stops for the whole of it; exits stay open.
+3. **A fix that puts funds at risk**, in this order: the guardian pauses (section 10); the fix commit is pushed to the public repository; both scans run on it; tag; attested release; testnet rehearsal; Etesia's approval; mainnet upgrade; read-back; `Resume` through the timelock. Trading stops for the whole of it; exits stay open.
 4. Verify as in section 4, step 1; upload; `upgrade`; no `migrate` when the schema is the same; compare as in section 7; pin the manifest again.
 5. **The adapter** is upgraded by its own `upgrade`, by the vault's upgrade authority. Read `asset`, `vault`, `parent` and `balance` equal before and after, then make one DeFindex deposit and one withdrawal the adapter pays.
 6. A fix is possible only before `lock`. After it, a fix means a new vault and a migration of the depositors (section 19).
@@ -206,13 +208,13 @@ Rehearsal: none on testnet: the drills kept the flagship unpaused so that it sta
 
 **A move of the admin to a different wallet, vault and pricing contract in one sequence.** The pricing contract has no role change and no call that replaces its stored authority; release `v0.2.0-rc.2`'s pricing `migrate` does not rewrite it. Before the pricing lock:
 
-1. Publish a pricing release whose `migrate` writes the new authority address (section 8).
+1. Publish a pricing release whose `migrate` writes the new authority address (section 8). The pricing `migrate` writes only when the release raises the pricing schema: the release raises it.
 2. Announce `Role(Admin, new)` on the vault; at `earliest`, `apply_change` with the outgoing and the new wallet.
 3. In the same window, the outgoing wallet sends the pricing `upgrade` and the `migrate` that writes the same new address. Read `authority()` of both contracts equal to the new wallet.
 4. The fee recipient changes by a `Fees` change, announced after the role change is applied. The DeFindex Manager and Fee Receiver are moved by the Manager through the DeFindex vault's role calls.
 5. After both locks the pricing authority authorizes nothing; an admin move is then the vault's role change alone.
 
-Rehearsal: none for a role change on testnet in this release; the timelock path is rehearsed by the fee change of section 9, and the local test of section 9 applies a role change on a locked vault. The pricing release that rewrites the authority does not exist yet.
+Rehearsal: none for a role change or for the new holder's test transaction: a role change applies no earlier than 34,560 ledgers after its announcement, a delay the testnet rehearsal did not span, and no new holder was appointed. The timelock path is rehearsed by the fee change of section 9, and the local test of section 9 applies a role change on a locked vault. The pricing release that rewrites the authority does not exist yet.
 
 ## 12. Adding the multisig signers
 
@@ -224,7 +226,7 @@ After the external audit, signers and thresholds are added to the cold wallet's 
 4. Rehearse the same `set-options` on a test account first; then on mainnet, read the account's signers and thresholds back and sign one test transaction under the new thresholds.
 5. A guardian pause then needs more than one signer.
 
-Rehearsal: none: no signer was added to a role account on testnet; the rehearsal on a test account is step 4.
+Rehearsal: none: the signers are added after the external audit, and the testnet role accounts are single-key accounts that the drills kept as they were; the rehearsal on a test account is step 4.
 
 ## 13. Extending a Reflector expiration date
 
@@ -239,7 +241,7 @@ Rehearsal: none: no extension was sent on testnet; the testnet feeds' dates were
 
 ## 14. Risk guards
 
-The risk daemon runs in the keeper service (`python -m etesia_quant.risk loop --data-dir /data`). A guard is in force while its condition is open, and the daemon lifts it when the condition ends, after the condition has read clear for 1,800 s: the strategy trades again with no operator step. To stop a guard from acting, the user changes its level in the level file.
+The risk daemon runs in the keeper service (`python -m etesia_quant.risk loop --data-dir /data`). A guard is in force while its condition is open, and the daemon lifts it when the condition ends, after the condition has read clear for 1,800 s: the strategy trades again with no operator step. To stop a guard from acting, Etesia changes its level in the level file.
 
 | Condition | What the daemon files | Ends |
 | --- | --- | --- |
@@ -247,17 +249,17 @@ The risk daemon runs in the keeper service (`python -m etesia_quant.risk loop --
 | Debt open outside an approved test short | `cap_short` 0, `flatten` | By itself |
 | Debt above 1.25 times the test short | `deleverage` to the test short | By itself |
 | Pool status, XLM utilisation or borrow rate at its close level, free USDC under its multiple (wind-down) | `cap_short` 0, `flatten` | By itself |
-| XLM utilisation at its no-new-short level; pool settings changed | `hold_short` | By itself; pool settings once the pins hold the settings the user accepts |
+| XLM utilisation at its no-new-short level; pool settings changed | `hold_short` | By itself; pool settings once the pins hold the settings Etesia accepts |
 | Health cannot be priced with debt open; a condition unread three cycles running | `hold_short` | By itself |
 | Liquidation auction open | `cap_short` 0, `flatten` | By itself |
 | Drawdown stop | `cap_short` 0, `flatten`, `halt` | `risk resume` |
 | Kill switch | `flatten`, `halt` | `keeper release` and `keeper clear` |
 
-With debt open and the pool's oracle unusable, `unwind` reverts with `Pricing`; only `repay` from XLM held passes.
+With debt open and the pool's oracle unusable, `unwind` reverts with `Pricing`; `repay` from XLM held and `recover_supply` pass, since neither reads a mark.
 
-**The wind-down.** When the Blend pool leaves the status or capacity the levels require, the daemon's flatten closes the short and the vault continues long-only. The cap lifts by itself once the condition has ended; in the long-only stage the keeper's short cap is 0 outside an approved test short, so no short opens again until the user approves one.
+**The wind-down.** When the Blend pool leaves the status or capacity the levels require, the daemon's flatten closes the short and the vault continues long-only. The cap lifts by itself once the condition has ended; in the long-only stage the keeper's short cap is 0 outside an approved test short, so no short opens again until Etesia approves one.
 
-**The drawdown stop.** It holds at every cycle once open. After the user's decision:
+**The drawdown stop.** It holds at every cycle once open. After Etesia's decision:
 
 ```sh
 python -m etesia_quant.risk resume --data-dir /data --by NAME --reason "..."
@@ -268,7 +270,7 @@ It ends the stop and clears the stop's own halt; the daemon releases the stop's 
 **The kill switch** is the daemon's flatten through the executor's `unwind` plus the guardian's pause.
 
 1. In the keeper service: `python -m etesia_quant.risk kill --data-dir /data --reason "..."`. It files a `flatten` of cause `kill-switch` and a `halt`. The keeper unwinds (buy-back, Repay, Release) until debt and collateral read zero, and publishes no target.
-2. The guardian's `pause` is the user's act, signed from the guardian's account (section 10).
+2. The guardian's `pause` is Etesia's act, signed from the guardian's account (section 10).
 3. To undo it, once its cause is resolved: release the flatten and clear the halt.
 
 ```sh
@@ -350,7 +352,7 @@ Rehearsal: testnet, flagship, the stale mark with debt and collateral open, indu
 1. The admin sends `configure` with `max_leg_bps` 0 (section 6): every leg of `execute` and `unwind` is refused at once, with no timelock. The keeper's own unwinds stop too.
 2. The guardian pauses (section 10).
 3. The admin announces the executor's replacement (section 11); it applies no earlier than 34,560 ledgers later.
-4. Read `target().epoch` against the ledger close time. An epoch ahead of the clock blocks every later target. Before the lock, clear it with a `configure` that removes the stored target: `max_debt_bps` raised by 1, then set back.
+4. Read `target().epoch` against the ledger close time. An epoch ahead of the clock blocks every later target. Before the lock, clear it with a `configure` that removes the stored target: `max_debt_bps` raised or lowered by 1 (a bound already at 5,000 cannot be raised), then set back.
 5. After the new executor is in place, `configure` restores `max_leg_bps`, and `Resume` follows through the timelock.
 
 After the lock there is no `configure`: pause, then rotate. Until the rotation applies the key can still `unwind`, bounded by each window's turnover and `max_loss_bps`, and by `max_slippage_bps` on buy-backs up to the debt. A33 asks for the pause when unwind losses in a window pass their level.
@@ -362,7 +364,7 @@ After the lock there is no `configure`: pause, then rotate. Until the rotation a
 1. Alerts: A7, A27, A28, A32 and A37 report each change.
 2. The guardian pauses: deposits stop.
 3. Do not lock. While Etesia still holds the key, upgrade each changed contract back to its attested release (section 7) and move the admin to a new wallet (section 11).
-4. After both locks the key can only announce and apply; the guardian's `cancel` within the delay is the control.
+4. After both locks the key can only announce and apply, and `bind` an adapter that is not yet bound; the guardian's `cancel` within the delay is the control.
 
 **Lost keys.** A lost guardian key is replaced before anything else is announced (section 11). The procedure for a lost cold wallet key is in the private custody record.
 
@@ -386,7 +388,7 @@ Rehearsal: testnet, the aggregator copy paused `aa97abf3906b489a4fc6080c52167179
 
 The lock follows the external audit and the multisig. Before it:
 
-- the user decides whether the swap router and the hop and pool allowlists need a timelocked replacement path; if so, it is built and applied by upgrade before the lock;
+- Etesia decides whether the swap router and the hop and pool allowlists need a timelocked replacement path; if so, it is built and applied by upgrade before the lock;
 - the stale-mark risk decision is read again (section 17): a contract control by upgrade, or the decision written again for the locked contract;
 - the DeFindex vault's upgradability is ended one of two ways: if DeFindex vault code without an upgrade path is confirmed, the Manager upgrades the DeFindex vault to it and nobody moves; otherwise a second DeFindex vault is created not upgradable, with a further adapter instance bound to it, its users are asked to move, and the first stays open for withdrawals.
 
@@ -408,7 +410,7 @@ The lock follows the external audit and the multisig. Before it:
 4. Monitor: A27 opens for each contract and A32 for each `lock`. Write the manifest with both `locked` true, pin it, see A27 closed.
 5. The Builder's status panel reads "Locked" for both; the "audit underway" warning goes with those two reads, in the Builder, in the README and in the notice to DeFindex users.
 
-**After the lock.** Still possible: `announce` then `apply_change` after 34,560 ledgers for fees, roles and `Resume` (section 9); the guardian's pause; deposits, withdrawals, targets and `execute`. Cannot be undone: the lock of each contract; with them the code of the vault, the pricing contract and the adapter, every `Config` field outside the timelocked changes, the adapter's `vault` and `parent`, and the pricing contract's configuration. `authority()` still reads an address and has no power left over the code.
+**After the lock.** Still possible: `announce` then `apply_change` after 34,560 ledgers for fees, roles and `Resume` (section 9); the guardian's pause; deposits, withdrawals, targets and `execute`. Cannot be undone: the lock of each contract; with them the code of the vault, the pricing contract and the adapter, every `Config` field outside the timelocked changes, the adapter's `vault` and `parent`, and the pricing contract's configuration. `authority()` still reads an address and has no power left over the code; the one call it keeps is `bind` on an adapter that is not yet bound.
 
 Rehearsal: testnet, rehearsal instance (vault locked first there; either order passed): vault `lock` `28c323953a3e63f47330ee6a199f1838282559ad9470dc36901484429e3218d2` (6192605); pricing `upgrade` `ee42cbb0504646fd445fdeee7d76c8c75516f33e36d9dea9b507f65272cc2016` (6192639) and `lock` `56e10eb56aaa122cfbf03e01a35510c7976bc6c7c36ee8796e78695e9e4488f1` (6192642); refusals by simulation at ledgers 6192605 to 6192607 (vault 21, adapter 418) and 6192642 to 6192643 (pricing 10); the timelocked change after the lock: section 9.
 
@@ -437,7 +439,7 @@ The indexer's completeness check compares the indexed history with the chain ove
 python -m etesia_quant.indexer check --data-dir /data --start <ledger> --end <ledger>
 ```
 
-Exit 0 passed, 1 failed, 2 not checkable (outside retention, past the cursor, over a gap, or a read failed). A mismatch files a `halt` for the vault and the keeper stops trading; report it to the user with the check's report. Once the mismatch is explained and the user has decided, the operator ends the halt:
+Exit 0 passed, 1 failed, 2 not checkable (outside retention, past the cursor, over a gap, or a read failed). A mismatch files a `halt` for the vault and the keeper stops trading; report it to Etesia with the check's report. Once the mismatch is explained and Etesia has decided, the operator ends the halt:
 
 ```sh
 python -m etesia_quant.keeper clear --data-dir /data --alert <halt alert id>
