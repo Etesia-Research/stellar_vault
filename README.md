@@ -45,7 +45,7 @@ Also delivered: the [operations runbook](docs/operations.md), the [runbook drill
 
 ## Transaction archive
 
-Stellar testnet resets on 16 December 2026. Every transaction cited above is archived here with its envelope, result and meta XDR.
+Stellar testnet is reset periodically: no more resets are scheduled for 2026, and none has yet been announced for 2027 ([Stellar networks](https://developers.stellar.org/docs/networks#testnet-and-futurenet-data-reset)). Every transaction cited above is archived here with its envelope, result and meta XDR.
 
 To read one:
 
