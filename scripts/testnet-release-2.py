@@ -10,7 +10,9 @@ Run from the vault root: python3 scripts/testnet-release-2.py <comet|provider|up
 
 Without --yes a mode prints its plan and sends nothing. The step framework, state file, command log and receipts are
 those of scripts/testnet-stack.py (step keys r2_*): a step's hashes are saved before inclusion is checked, and a rerun
-checks them instead of sending again.
+checks them instead of sending again. With ETESIA_TESTNET_INSTANCE set (see testnet-stack.py) the adapter, executor, DeFindex
+names and manifest are the instance's, the Comet pool is the flagship's (mode comet refuses), and the manifest names the
+release each contract runs.
 """
 from fractions import Fraction
 import hashlib
@@ -23,18 +25,19 @@ spec = importlib.util.spec_from_file_location("testnet_release", Path(__file__).
 r1 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(r1)  # its __main__ guard keeps its main from running
 stack = r1.stack  # the stack module r1 loaded: one state dictionary for the steps of both scripts
-state, view, CliError, ADMIN, S = stack.state, stack.view, stack.CliError, stack.ADMIN, stack.S
+state, view, CliError, ADMIN, S, INSTANCE = stack.state, stack.view, stack.CliError, stack.ADMIN, stack.S, stack.INSTANCE
 
 RELEASE, COMMIT = "v0.2.0-rc.2", "7ad422621c7b35cb500343413c709d8165be5a15"
 r1.RELEASE, r1.ASSETS = RELEASE, stack.OUT / f"release-{RELEASE}"  # read by r1's listed, file_hash, asset_row, upload and deployment
-OUTPUT = stack.ROOT / "deploy/testnet/t3-vault-r2.json"  # the release 1 manifest r1.OUTPUT is read for its hash, never written
+FLAGSHIP = stack.ROOT / "deploy/testnet/t3-vault-r2.json"  # an instance reads the flagship's Comet record from it
+OUTPUT = stack.ROOT / INSTANCE["manifests"]["release_2"] if INSTANCE else FLAGSHIP  # the release 1 manifest r1.OUTPUT is read for its hash, never written
 USAGE = "usage: testnet-release-2.py <comet|provider|upgrade|defindex|manifest|status> [--yes]"
-MODES = ("comet", "provider", "upgrade", "defindex")
+MODES = ("upgrade", "defindex") if INSTANCE else ("comet", "provider", "upgrade", "defindex")  # an instance uses the flagship's Comet pool and upgrades its provider later (testnet-rehearsal.py pricing)
 PRICING_WASM, VAULT_WASM, ADAPTER_WASM = "etesia-pricing.wasm", "etesia-vault.wasm", "etesia-defindex-adapter.wasm"
 ADMIN_ADDRESS, PROVIDER, VAULT, USDC, XLM, DEPOSITOR = r1.ADMIN_ADDRESS, r1.PROVIDER, r1.VAULT, r1.USDC, r1.XLM, r1.DEPOSITOR
-EXECUTOR = "etesia-executor"  # the DeFindex Rebalance Manager
+EXECUTOR = INSTANCE["identities"]["executor"]["name"] if INSTANCE else "etesia-executor"  # the DeFindex Rebalance Manager
 stack.EXPECTED[EXECUTOR] = r1.EXECUTOR  # read by the key check
-COMET_ALIAS, ADAPTER_ALIAS = "etesia-t3-comet-usdc-xlm", "etesia-adapter-r2"  # deployed by etesia-admin at salt sha256(alias)
+COMET_ALIAS, ADAPTER_ALIAS = "etesia-t3-comet-usdc-xlm", INSTANCE["aliases"]["adapter"]["alias"] if INSTANCE else "etesia-adapter-r2"  # deployed by etesia-admin at salt sha256(alias)
 COMET_USDC, COMET_WEIGHTS, COMET_FEE = 200 * S, ["5000000", "5000000"], "30000"  # 50:50, 0.3%; the XLM side follows the feed
 FRESH = 600  # seconds: the feed round the Comet pool is seeded from
 MAX_HEALTH_BPS = 17_500
@@ -46,7 +49,7 @@ ALLOWANCE, ALLOWANCE_LEDGERS = 1000, 500_000  # carried across the upgrade by th
 DFX_FACTORY = "CDSCWE4GLNBYYTES2OCYDFQA2LLY4RBIAX6ZI32VSUXD7GO6HRPO4A32"  # the official DeFindex testnet factory
 DFX_FACTORY_CODE, DFX_VAULT_CODE = "baba1e5e12e7f83b49f6f2b6b17f7bc672e38c08dca74f77d66d569c522cfec8", "f345228dca59c6605789620e9ec62ff4847a0927c33dac7581a955fe746016be"
 # The testnet DeFindex vault code (f345228d) traps in its constructor on a name longer than 20 characters (found by simulation of the factory call).
-DFX_NAME, DFX_SYMBOL, DFX_STRATEGY = "Etesia via DeFindex", "etDFX", "Etesia vault"
+DFX_NAME, DFX_SYMBOL, DFX_STRATEGY = (INSTANCE["defindex"][k] for k in ("name", "symbol", "strategy")) if INSTANCE else ("Etesia via DeFindex", "etDFX", "Etesia vault")
 DFX_DEPOSIT = 5 * S
 ROLE_VIEWS = {"0": "get_emergency_manager", "1": "get_fee_receiver", "2": "get_manager", "3": "get_rebalance_manager"}
 
@@ -261,7 +264,8 @@ def upgrade_steps():
 
 
 def upgrade_checks():
-    schema, locked, authority = view(VAULT, "schema_version"), view(VAULT, "locked"), view(VAULT, "authority")
+    deployed = stack.executable(VAULT)[0] is not None
+    schema, locked, authority = (view(VAULT, k) for k in ("schema_version", "locked", "authority")) if deployed else ("not deployed",) * 3
     pools, tokens, positions = aqua_pools(), comet_tokens(), view(r1.POOL, "get_positions", address=VAULT)
     balances = {t: int(view(COMET, "get_balance", token=t)) for t in tokens or []}
     return [r1.asset_row(VAULT_WASM),
@@ -384,7 +388,8 @@ def defindex_steps():
 
 def defindex_checks():
     d, deposited = stack.EXPECTED[DEPOSITOR], "transactions" in state.get("r2_defindex_deposit", {})
-    code, wasm, schema, held = stack.executable(DFX_FACTORY)[0], view(DFX_FACTORY, "vault_wasm_hash"), view(VAULT, "schema_version"), stack.balance(d, r1.USDC_CLASSIC)
+    code, wasm, held = stack.executable(DFX_FACTORY)[0], view(DFX_FACTORY, "vault_wasm_hash"), stack.balance(d, r1.USDC_CLASSIC)
+    schema = view(VAULT, "schema_version") if stack.executable(VAULT)[0] is not None else "not deployed"
     return [r1.asset_row(ADAPTER_WASM),
             (f"DeFindex factory {DFX_FACTORY} code {code}, expected {DFX_FACTORY_CODE}", code == DFX_FACTORY_CODE),
             (f"factory vault_wasm_hash() {wasm}, expected {DFX_VAULT_CODE}", wasm == DFX_VAULT_CODE),
@@ -396,7 +401,7 @@ def defindex_checks():
 stack.BUILDERS.update(comet=comet_steps, provider=provider_steps, upgrade=upgrade_steps, defindex=defindex_steps)
 stack.CHECKS.update(comet=comet_checks, provider=lambda: [r1.asset_row(PRICING_WASM)], upgrade=upgrade_checks, defindex=defindex_checks)
 stack.FINISH.update(provider=provider_marks, upgrade=compare)
-stack.DEPENDS.update(comet=[], provider=[], upgrade=["comet"], defindex=["upgrade"])
+stack.DEPENDS.update(comet=[], provider=[], upgrade=[] if INSTANCE else ["comet"], defindex=["upgrade"])  # an instance's upgrade_checks read the shared pool
 
 
 def pools_of(entries):
@@ -410,28 +415,45 @@ def pools_of(entries):
     return [entry(e) for e in entries]
 
 
+def tag_of(code, name):
+    """The release whose SHA256SUMS line for `name` is `code`; None when no line is."""
+    return next((path.split("/")[0] for digest, path in (line.split()[:2] for line in r1.SUMS.read_text().splitlines() if line.strip())
+                 if digest == code and path.endswith("/" + name)), None)
+
+
 def manifest(yes):
     print(f"plan: no transaction; reads back the provider, the vault, the adapter, the DeFindex vault and the code hash of every contract they use, and writes {OUTPUT.relative_to(stack.ROOT)}")
     listed, code_of, v, route = r1.listed, lambda c: stack.executable(c)[0], dfx(), config_2()["route_contracts"]
+    if INSTANCE and None in (code_of(PROVIDER), code_of(VAULT)):
+        print(f"NOT READY: provider {PROVIDER} code {code_of(PROVIDER)}, vault {VAULT} code {code_of(VAULT)}; both must be deployed")
+        if yes:
+            sys.exit("refuse: not every row is ready; nothing written")
+        return print("nothing written; rerun with --yes to write")
+    # An instance's code may be any release listed for the file (after a later upgrade); the flagship's is release 2's.
+    ran = (lambda code, name: tag_of(code, name) is not None) if INSTANCE else (lambda code, name: code == listed(name))
+    expect = (lambda name: f"a hash listed for {name} in SHA256SUMS") if INSTANCE else listed
     provider_config, vault_config, schema = view(PROVIDER, "config"), view(VAULT, "config"), view(VAULT, "schema_version")
     if "aqua_pools" in vault_config:
         vault_config["aqua_pools"] = pools_of(vault_config["aqua_pools"])
     pool_set = lambda c: sorted((tuple(t), h) for t, h in c.get("aqua_pools", []))
-    differ = [k for k in {**vault_config, **config_2()} if k != "aqua_pools" and vault_config.get(k) != config_2().get(k)] + ["aqua_pools"] * (pool_set(vault_config) != pool_set(config_2()))
+    differ = [k for k in {**vault_config, **config_2()} if k not in ("aqua_pools", *["fees"] * bool(INSTANCE)) and vault_config.get(k) != config_2().get(k)] + ["aqua_pools"] * (pool_set(vault_config) != pool_set(config_2()))
     pcode, vcode, acode, dcode = code_of(PROVIDER), code_of(VAULT), code_of(ADAPTER), v and code_of(v)
     adapter = None if acode is None else {"id": ADAPTER, "asset": view(ADAPTER, "asset"), "vault": view(ADAPTER, "vault"), "parent": adapter_parent()}
     assets = v and view(v, "get_assets")
     strategies = [s["address"] for a in assets or [] if a["address"] == USDC for s in a["strategies"]]
-    rows = [(f"mode {m} complete (state and chain)", stack.complete(m)) for m in MODES]
-    rows += [(f"provider config() {'equals' if provider_config == r1.PROVIDER_CONFIG else 'differs from'} the release 1 configuration; code {pcode}, expected {listed(PRICING_WASM)}",
-              provider_config == r1.PROVIDER_CONFIG and pcode == listed(PRICING_WASM)),
-             (f"vault schema_version() {schema}, expected 2; code {vcode}, expected {listed(VAULT_WASM)}", schema == 2 and vcode == listed(VAULT_WASM)),
+    # An instance's vault may run a later release than this script's: its modes are complete once every step is recorded.
+    recorded = lambda m: all(stack.done(s) or s.get("optional") for s in stack.BUILDERS[m]())
+    rows = [(f"mode {m} complete (state and chain)", stack.complete(m) or bool(INSTANCE) and recorded(m)) for m in MODES]
+    rows += [(f"provider config() {'equals' if provider_config == r1.PROVIDER_CONFIG else 'differs from'} the release 1 configuration; code {pcode}, expected {expect(PRICING_WASM)}",
+              provider_config == r1.PROVIDER_CONFIG and ran(pcode, PRICING_WASM)),
+             (f"vault schema_version() {schema}, expected 2; code {vcode}, expected {expect(VAULT_WASM)}", schema == 2 and ran(vcode, VAULT_WASM)),
              (f"vault config() differs from the release 2 configuration in {differ}" if differ else "vault config() equals the release 2 configuration (aqua_pools as a set)", not differ),
              (f"adapter {ADAPTER} " + ("not deployed" if adapter is None else f"code {acode}, asset {adapter['asset']}, vault {adapter['vault']}, parent {adapter['parent']}")
-              + f"; expected code {listed(ADAPTER_WASM)}, asset {USDC}, vault {VAULT}, parent the DeFindex vault",
-              adapter is not None and v is not None and (acode, adapter["asset"], adapter["vault"], adapter["parent"]) == (listed(ADAPTER_WASM), USDC, VAULT, v)),
+              + f"; expected code {expect(ADAPTER_WASM)}, asset {USDC}, vault {VAULT}, parent the DeFindex vault",
+              adapter is not None and v is not None and ran(acode, ADAPTER_WASM) and (adapter["asset"], adapter["vault"], adapter["parent"]) == (USDC, VAULT, v)),
              (f"DeFindex vault {v or 'not created'}" + (f" code {dcode}, USDC strategies {strategies}" if v else "") + f"; expected code {DFX_VAULT_CODE}, USDC strategies [{ADAPTER}]",
               v is not None and dcode == DFX_VAULT_CODE and strategies == [ADAPTER])]
+    rows += [(f"release 1 manifest {r1.OUTPUT.relative_to(stack.ROOT)} written (testnet-release.py manifest)", r1.OUTPUT.exists())] * bool(INSTANCE)
     for text, ok in rows:
         print(f"{'ready' if ok else 'NOT READY'}: {text}")
     ready = all(ok for _, ok in rows)
@@ -444,12 +466,18 @@ def manifest(yes):
         "label": "Testnet deployment of release v0.2.0-rc.2, reached by upgrade of the release v0.2.0-rc.1 contracts at the same addresses; Etesia-deployed copies "
                  "of mainnet code and Etesia-issued stand-in assets are labelled; no mainnet claim",
         "network_epoch": r1.EPOCH, "passphrase": stack.PASSPHRASE,
-        "release": {"tag": RELEASE, "commit": COMMIT, "assets": {n: listed(n) for n in (PRICING_WASM, VAULT_WASM, ADAPTER_WASM)}},
-        "previous": {"manifest": str(r1.OUTPUT.relative_to(stack.ROOT)), "sha256": hashlib.sha256(r1.OUTPUT.read_bytes()).hexdigest(), "release": "v0.2.0-rc.1",
+        # An instance names, for each of its contracts, the release whose listed hash it runs now, read from the chain.
+        "release": {role: {"id": c, "code": code_of(c), "tag": tag_of(code_of(c), n), **({} if role == "adapter" else {"locked": view(c, "locked")})}
+                    for role, c, n in (("vault", VAULT, VAULT_WASM), ("pricing", PROVIDER, PRICING_WASM), ("adapter", ADAPTER, ADAPTER_WASM))} if INSTANCE else
+                   {"tag": RELEASE, "commit": COMMIT, "assets": {n: listed(n) for n in (PRICING_WASM, VAULT_WASM, ADAPTER_WASM)}},
+        "previous": {"manifest": str(r1.OUTPUT.relative_to(stack.ROOT)), "sha256": hashlib.sha256(r1.OUTPUT.read_bytes()).hexdigest() if r1.OUTPUT.exists() else None,
+                     "release": "v0.2.0-rc.1",
                      "code": {VAULT: state.get("r2_before", {}).get("executable"), PROVIDER: state.get("r2_provider_upgrade", {}).get("before", {}).get("executable")}},
         "aggregator": r1.AGGREGATOR, "aggregator_config": view(r1.AGGREGATOR, "config"), "factory": r1.FACTORY,
         "pairs": [{"address": p["address"], "label": p["label"]} for a in route for p in r1.deps["soroswap"]["pairs"] if p["address"] == a],
-        "comet": [{"address": COMET, "label": "Etesia-deployed Comet pool of USDC and XLM, from the pinned mainnet code", "controller": view(COMET, "get_controller"),
+        "comet": [{**c, "label": f"shared: {c['label']}; the flagship's pool, read and used by this instance, not deployed by it"}
+                  for c in json.loads(FLAGSHIP.read_text())["comet"]] if INSTANCE else
+                 [{"address": COMET, "label": "Etesia-deployed Comet pool of USDC and XLM, from the pinned mainnet code", "controller": view(COMET, "get_controller"),
                    "tokens": view(COMET, "get_tokens"), "swap_fee": view(COMET, "get_swap_fee")}],
         "aquarius": {"router": AQUA_ROUTER, "label": "third-party router and pools", "pools": [
             {"tokens": [USDC, XLM], "hash": h, "address": by_hash[h],
@@ -467,10 +495,10 @@ def manifest(yes):
             "mainnet_pins": {"factory": stack.pinned("defindex_factory_b0fe36b2.wasm"), "vault": stack.pinned("defindex_vault_ae3409a4.wasm")},
             "note": "Created through the official DeFindex testnet factory. The factory and vault code on testnet differ from the mainnet hashes pinned in fixtures/wasm; "
                     "the interfaces are the same."},
-        "vaults": {"flagship": {"id": VAULT, "ledger": state["r1_vault_deploy"]["transactions"][-1]["ledger"], **vault_config,
+        "vaults": {"flagship": {"id": VAULT, "ledger": state.get("r1_vault_deploy", {}).get("transactions", [{}])[-1].get("ledger"), **vault_config,
                                 "locked": view(VAULT, "locked"), "schema_version": schema, "adapter": None if adapter is None else ADAPTER}},
         "code": {c: code for c in contracts if c and (code := code_of(c)) is not None}, "code_ledger": stack.latest()[0],
-        "transactions": {k: {"signer": r["signer"], "transactions": r["transactions"]} for k, r in state.items() if k.startswith(("r1_", "r2_")) and "transactions" in r},
+        "transactions": {k: {"signer": r["signer"], "transactions": r["transactions"]} for k, r in state.items() if k.startswith(("r1_", "r2_", "rh_")) and "transactions" in r},
         "stack": str(stack.MANIFEST.relative_to(stack.ROOT))}
     text = json.dumps(result, indent=2) + "\n"
     if not yes:
@@ -497,10 +525,13 @@ if __name__ == "__main__":
         sys.exit("Refuse: testnet only")
     for alias, address in ((r1.PROVIDER_ALIAS, PROVIDER), (r1.VAULT_ALIAS, VAULT)):
         assert stack.contract_id(alias) == address, f"{alias} derives {stack.contract_id(alias)}, expected {address}"
-    COMET, ADAPTER = stack.contract_id(COMET_ALIAS), stack.contract_id(ADAPTER_ALIAS)
+    COMET, ADAPTER = INSTANCE["comet"] if INSTANCE else stack.contract_id(COMET_ALIAS), stack.contract_id(ADAPTER_ALIAS)
+    assert not INSTANCE or ADAPTER == INSTANCE["aliases"]["adapter"]["address"], f"{ADAPTER_ALIAS} derives {ADAPTER}"
     mode, rest = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else (None, [])
     if rest not in ([], ["--yes"]):
         sys.exit(USAGE)
+    if INSTANCE and mode == "comet":
+        sys.exit(f"refuse: the instance {INSTANCE['name']} uses the flagship's Comet pool {COMET}; mode comet is the flagship's")
     if mode in MODES:
         stack.mode_run(mode, rest == ["--yes"])
     elif mode == "manifest":
