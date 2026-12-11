@@ -53,6 +53,17 @@ To read one:
 2. Open the JSON file named in that section's heading and find the entry with that hash.
 3. Decode a field with `stellar xdr decode --type TransactionEnvelope --output json-formatted <base64>` (`TransactionResult` and `TransactionMeta` for the others), or paste it into the [Stellar Lab XDR viewer](https://lab.stellar.org/xdr/view).
 
+## Mainnet deployment
+
+| Component | Id |
+| --- | --- |
+| Etesia vault, also the share token | [CB2GDECXYRZGSMTVUEKDLWMP2PTPJK6HCM6EDR5Y5TNMD37KJQBE4ZG5](https://stellar.expert/explorer/public/contract/CB2GDECXYRZGSMTVUEKDLWMP2PTPJK6HCM6EDR5Y5TNMD37KJQBE4ZG5) |
+| Etesia pricing provider, reads Reflector | [CBVO4MAQ5S6K2OVQ3X66SZ2TIMUSGDWLNQENVR626HZDXKERMER5JDZ4](https://stellar.expert/explorer/public/contract/CBVO4MAQ5S6K2OVQ3X66SZ2TIMUSGDWLNQENVR626HZDXKERMER5JDZ4) |
+
+The external audit of the Etesia contracts is underway. The vault and its pricing contract are upgradable under an Etesia cold wallet; the lock is pending ([notice to depositors](docs/depositor-notice.md)).
+
+Both contracts run release [v0.2.0-rc.4](https://github.com/Etesia-Research/stellar_vault/releases/tag/v0.2.0-rc.4). Their ids, roles, limits and code hashes are in the [deployment manifest](deploy/mainnet/manifest.json); the hashes read on chain are in the [deployment evidence](docs/evidence/t3-d7-22-mainnet-deployment.md).
+
 ## Testnet deployment
 
 | Component | Id |
@@ -80,6 +91,7 @@ Release [v0.2.0-rc.2](https://github.com/Etesia-Research/stellar_vault/releases/
 ## Asset universe
 
 The strategy trades XLM, AQUA, ETH and BTC, with USTRY as the reserve and USDC for settlement.
+The mainnet vault holds USDC, XLM, AQUA and USTRY.
 The Tranche 2 testnet vaults hold XLM, USDC and tRESERVE, Etesia's testnet stand-in for USTRY.
 They keep the strategy's XLM weight and split the rest between tRESERVE and USDC ([testnet mapping](docs/tranche-2/tranche-2-quant-code-overview.md#3-strategy-decision-and-target-builder-d1-d4-04)).
 
