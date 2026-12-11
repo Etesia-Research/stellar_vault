@@ -1,16 +1,16 @@
 {
-  "label": "Mainnet manifest for task D7-22. Its values are approved by the user; the release's commit and hashes and the operations account are still to be entered. Not a deployment or activation record: no transaction was signed to produce it and nothing is deployed. A null is a value that is not known yet.",
+  "label": "Mainnet manifest for task D7-22. Its values are approved by the user; the operations account is still to be entered. Not a deployment or activation record: no transaction was signed to produce it and nothing is deployed. A null is a value that is not known yet.",
   "status": "values approved, not deployed",
   "network_epoch": "mainnet",
   "passphrase": "Public Global Stellar Network ; September 2015",
   "release": {
     "tag": "v0.2.0-rc.4",
-    "commit": null,
+    "commit": "41244fbcdcc7407e650e7c3e84f99d130f504e34",
     "wasm": {
-      "etesia-vault.wasm": null,
-      "etesia-pricing.wasm": null
+      "etesia-vault.wasm": "f50af345eb7117b236bc3e0e9efb4bfd80d55b7f584423657e4d3692c1538cd0",
+      "etesia-pricing.wasm": "1a6a54f0bf5114ae0a816cfecd2039bcf889ac74e8b4958f80bd6c0bef91ae23"
     },
-    "note": "release 3: release 2 (v0.2.0-rc.2, 7ad4226) with the seed constant lowered to 1 USDC; the commit and the hashes are entered from deploy/releases/SHA256SUMS when the release exists"
+    "note": "release 3: release 2 (v0.2.0-rc.2, 7ad4226) with the seed constant lowered to 1 USDC; the commit and the hashes are those of deploy/releases/SHA256SUMS"
   },
   "aggregator": "CARVQXFP4JF5ELLXUMQ6DALR346YVGBMQOHB4ENA7SSVXAYABXLBDDC4",
   "aggregator_config": {
@@ -312,7 +312,6 @@
     "CBLV4ATSIWU67CFSQU2NVRKINQIKUZ2ODSZBUJTJ43VJVRSBTZYOPNUR": "stellar-asset"
   },
   "open": [
-    "release.commit and release.wasm: from brief 36",
     "provider.id, vaults.flagship.id, vaults.flagship.ledger and their code entries: written at the deployment",
     "uploader and test_short.depositor: the Etesia operations account that sends the two uploads, deposits and withdraws"
   ],
