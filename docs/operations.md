@@ -21,7 +21,7 @@ A refused call has no transaction: its rehearsal is the RPC's simulation answer 
 3. The cold wallet is the source account of its own calls.
 4. A call signed by hand with the executor account is made only between two keeper cycles, never during one. The keeper signs from the same account; a hand call sent while a cycle is building its transaction takes the account sequence, and the keeper's transaction is then never included and expires. The keeper rebuilds at its next cycle with no operator step.
 5. Read back after every transaction and archive the reads with the receipt.
-6. Risk guards lift by themselves when their condition ends (section 14). The operator's only resume commands are `risk resume` for the drawdown stop, and `keeper release` and `keeper clear` after a kill switch.
+6. Risk guards lift by themselves when their condition ends (section 14). The operator's only resume commands are `risk resume` for the drawdown stop, `keeper release` and `keeper clear` after a kill switch, and `keeper clear` after a halt on an indexer mismatch (section 22).
 
 Rehearsal of rule 4: testnet, a hand `Invest` by the executor `e3de28c044bfd0483d2bac55c52d217757b1e0b99a23e81621d3189ef060375f`, ledger 6193419, was included while the keeper's execute `06d0bb385877e3fc9251d7f9b8a41c132bb4b3f24ec2c129221cfdd181f3091a` was journalled; that execute was never included, expired, and the next cycles ran with no operator step.
 
@@ -437,6 +437,10 @@ The indexer's completeness check compares the indexed history with the chain ove
 python -m etesia_quant.indexer check --data-dir /data --start <ledger> --end <ledger>
 ```
 
-Exit 0 passed, 1 failed, 2 not checkable (outside retention, past the cursor, over a gap, or a read failed). A mismatch files a `halt` for the vault and the keeper stops trading; report it to the user with the check's report.
+Exit 0 passed, 1 failed, 2 not checkable (outside retention, past the cursor, over a gap, or a read failed). A mismatch files a `halt` for the vault and the keeper stops trading; report it to the user with the check's report. Once the mismatch is explained and the user has decided, the operator ends the halt:
+
+```sh
+python -m etesia_quant.keeper clear --data-dir /data --alert <halt alert id>
+```
 
 Rehearsal: testnet, flagship, ledgers 6191600 to 6194320 (no transaction): passed, 288 indexed rows against 288 chain events, 97 vault transactions, 0 mismatches.
