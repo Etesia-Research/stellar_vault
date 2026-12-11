@@ -190,7 +190,7 @@ def build(m, step, source, out, assets, passphrase, hashes):
     out.mkdir(parents=True, exist_ok=True)
     built, simulated = out / f"{step}.built.xdr", out / f"{step}.xdr"
     built.write_text(cli(*args, "--source-account", source, *net, "--build-only", *tail) + "\n")
-    simulated.write_text(cli("tx", "simulate", "--source-account", source, *net, str(built)) + "\n")
+    simulated.write_text(cli("tx", "simulate", "--instruction-leeway", "1000000", "--source-account", source, *net, str(built)) + "\n")
     (out / f"{step}.json").write_text(cli("tx", "decode", "--output", "json-formatted", str(simulated)) + "\n")
     envelope = json.loads(cli("tx", "decode", str(simulated), show=False))
     print(f"wrote {simulated} and {out / f'{step}.json'}\n{fees(envelope)}\n"
