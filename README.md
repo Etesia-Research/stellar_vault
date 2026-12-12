@@ -30,8 +30,8 @@ The venue is the synthetic-short path: a Blend v2 pool for the XLM borrow and So
 | Measure | Evidence | Onchain |
 | --- | --- | --- |
 | 1. Venue market data captured and persisted continuously with automated gap detection | [Capture record and gap log](docs/evidence/t3-d8-capture-record.md): ledgers 65,910,977 to 65,948,528, 22 gaps detected, all backfilled; snapshot SHA-256 `d1dad104…7945` | — |
-| 2. Volatility and volume model outputs validated against recorded venue data | Report added at the evidence freeze | — |
-| 3. Position sizing pipeline produces bounded target positions for the tradable universe | Report added at the evidence freeze | — |
+| 2. Volatility and volume model outputs validated against recorded venue data | [Models against the recorded data](docs/evidence/t3-d8-validation.md): fitted on ledgers 65,910,977 to 65,929,752, compared on 65,929,753 to 65,948,528, a verdict per model line; the vault's 12 mainnet swaps against the impact estimates | — |
+| 3. Position sizing pipeline produces bounded target positions for the tradable universe | [Sizing pipeline](docs/evidence/t3-d8-sizing.md): 12 replay runs on the recorded data, no target outside its bounds, every target passing the contract's checks | — |
 
 ### Deliverable 9: Long-Short Trend-Following Vault Launch
 
