@@ -4,9 +4,42 @@
 
 This repository holds the Etesia vault contracts for Soroban. The vault takes USDC deposits and is also its own SEP-41 share token.
 It executes keeper rebalance plans through Soroswap Aggregator v3 under onchain guardrails, supplies idle USDC to a Blend v2 pool and prices its holdings through Reflector.
-For Tranche 2 (Testnet) of the Application Build Award, it runs on Stellar testnet.
+For Tranche 3 (Mainnet) of the Application Build Award, it runs on Stellar mainnet; the testnet deployment of Tranche 2 (Testnet) stays below.
 
-[App (testnet)](https://portfolioatelier.etesiar.com/?network=testnet) · [Vault on Stellar Expert](https://stellar.expert/explorer/testnet/contract/CD73M44EYNZOX7YWPSBMITVPERWNA6ZHDLAZ2XSM4RQM6V4XT7GYXFQH) · [Portfolio Builder code](https://github.com/Etesia-Research/etesia-portfolio-builder)
+[App (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet) · [Vault on Stellar Expert](https://stellar.expert/explorer/public/contract/CB2GDECXYRZGSMTVUEKDLWMP2PTPJK6HCM6EDR5Y5TNMD37KJQBE4ZG5) · [Portfolio Builder code](https://github.com/Etesia-Research/etesia-portfolio-builder)
+
+Tranche 2 on testnet: [App (testnet)](https://portfolioatelier.etesiar.com/?network=testnet) · [Vault on Stellar Expert (testnet)](https://stellar.expert/explorer/testnet/contract/CD73M44EYNZOX7YWPSBMITVPERWNA6ZHDLAZ2XSM4RQM6V4XT7GYXFQH)
+
+## Tranche 3: where to verify each measure
+
+Each row quotes the award measure. Onchain links open Stellar Expert on mainnet, except Deliverable 7 measure 3, which the award places on testnet. The contracts are upgradable under an Etesia cold wallet until the lock that follows the external audit ([Mainnet deployment](#mainnet-deployment)).
+
+### Deliverable 7: Mainnet Launch + DeFindex Strategy Interface
+
+| Measure | Evidence | Onchain |
+| --- | --- | --- |
+| 1. Contracts deployed on Stellar mainnet with public addresses and verified source code | [Mainnet deployment](#mainnet-deployment)<br>[Deployment evidence](docs/evidence/t3-d7-22-mainnet-deployment.md) and [DeFindex evidence](docs/evidence/t3-d7-25-mainnet-defindex.md): code hashes read on chain, equal to the attested assets of [v0.2.0-rc.4](https://github.com/Etesia-Research/stellar_vault/releases/tag/v0.2.0-rc.4) | [ffe635f3](https://stellar.expert/explorer/public/tx/ffe635f3b2963c9fa5c833b9a26d788c145a1ceba19f8287924de3696387caa5) vault created<br>[4dfc020f](https://stellar.expert/explorer/public/tx/4dfc020fcac42f92326ea86e2e59853522a67ec2ce6fe0e7c9fcc1732f4f8c4a) pricing provider created<br>[faa57c44](https://stellar.expert/explorer/public/tx/faa57c448d15fb82171416538a8482b9f4e5eb8d80101bff06eef04610f39f0d) DeFindex adapter created |
+| 2. Deposits, withdrawals and rebalances executed by real accounts from the live UI | [Vault page (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet): deposit and withdrawal with a browser wallet; the keeper's rebalances listed with their transactions | [82d5b102](https://stellar.expert/explorer/public/tx/82d5b1024a4072f79abc79c90937317b7a026341725512dcd0668716204dde31) deposit of 1 USDC from the page, Etesia's operations account<br>[828eba15](https://stellar.expert/explorer/public/tx/828eba1577bcdcc101effc0541d5933052285f7ae4f00440594672611f81d954) withdrawal of 1 USDC from the page<br>[4932ba42](https://stellar.expert/explorer/public/tx/4932ba426d4b26b03287600cd940c82b238070b6b0083a3824fbee1f17cf44ce) rebalance by the keeper |
+| 3. DeFindex Strategy interface callable and tested against a DeFindex vault on testnet | [Adapter code](contracts/adapter/src/lib.rs) and [tests](contracts/adapter/src/tests.rs)<br>[DeFindex vault on testnet](https://stellar.expert/explorer/testnet/contract/CD6UQVUB3HWKR6UHACDVXH2MNHIHEJJT7RUGI3A2ARZGYMNJG2P6UAJE) with the adapter as its strategy | Testnet: [29f55a78](https://stellar.expert/explorer/testnet/tx/29f55a788fb664c91993a54e2dfd3120f07a1ce873d7ec2fb4e91dcd2f379fe1) deposit with invest<br>[7f5f4f33](https://stellar.expert/explorer/testnet/tx/7f5f4f33f03689e3fcec049949efb3ebe593b6496486f9778de96adb5e9d972b) withdrawal paid by the adapter<br>[d62f3ba5](https://stellar.expert/explorer/testnet/tx/d62f3ba500074bf43a37472281c0d3b3727cd9931dea3792caed58977d7072bf) harvest<br>Mainnet: [b0c9a436](https://stellar.expert/explorer/public/tx/b0c9a43614e14d843746018be371b7cb070c6baaebab1ac7e2d3f1aff0fb5949) Invest |
+| 4. Live vault metrics visible in the production dashboard | [Vault page (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet): NAV, share price, holdings, Blend position, debt, health, return and rebalance history, each with its ledger or age | — |
+
+### Deliverable 8: Market Data, Volatility & Volume Models
+
+The venue is the synthetic-short path: a Blend v2 pool for the XLM borrow and Soroswap Aggregator v3 for the swaps.
+
+| Measure | Evidence | Onchain |
+| --- | --- | --- |
+| 1. Venue market data captured and persisted continuously with automated gap detection | [Capture record and gap log](docs/evidence/t3-d8-capture-record.md): ledgers 65,910,977 to 65,948,528, 22 gaps detected, all backfilled; snapshot SHA-256 `d1dad104…7945` | — |
+| 2. Volatility and volume model outputs validated against recorded venue data | Report added at the evidence freeze | — |
+| 3. Position sizing pipeline produces bounded target positions for the tradable universe | Report added at the evidence freeze | — |
+
+### Deliverable 9: Long-Short Trend-Following Vault Launch
+
+| Measure | Evidence | Onchain |
+| --- | --- | --- |
+| 1. Execution engine runs continuously against the venue with verifiable order and fill history | [Vault page (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet): targets and executions with their transactions | [a3005e74](https://stellar.expert/explorer/public/tx/a3005e74741ad5add46a71cce60bb1ed6abb66d9200ad82588f909d237b64518) first target<br>[72bd7c9b](https://stellar.expert/explorer/public/tx/72bd7c9b9aad9ce5c1c7c07a1aae4f4b2140ed2bf3839316ac6554e2a6271a34) first execution<br>[Keeper account](https://stellar.expert/explorer/public/account/GCUSBEZLNSZFIPX76VYFMXK7RWDCQS52ZWNSJPMOQFQVJOCBTVSF4PQ2) |
+| 2. Vault open to external depositors and trading the long-short strategy on mainnet | [Vault page (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet), deposits open<br>[Notice to depositors](docs/depositor-notice.md) | [290d499e](https://stellar.expert/explorer/public/tx/290d499ef4dcfd13c0befd1397762fc13b51073df7fc260d7209ca0757dd3771) target with an XLM short of 5% of equity, shorting enabled from ledger 65,948,693<br>[f516b43b](https://stellar.expert/explorer/public/tx/f516b43b9d24bb517ad56cc79a19b9bddb41d08bd5d87240d90d3c2139953a73) test short opened<br>[599c0a65](https://stellar.expert/explorer/public/tx/599c0a659a6581094ada0d016d0f0cbf694d845e2c69f7650ddde70bfe940fe4) test short closed, debt and collateral zero |
+| 3. Live monitoring reports positions, PnL and risk in real time | [Vault page (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet): positions, PnL, debt and Blend health with the ledger they were read at | — |
 
 ## Tranche 2: where to verify each measure
 
