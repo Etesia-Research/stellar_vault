@@ -35,6 +35,8 @@ The venue is the synthetic-short path: a Blend v2 pool for the XLM borrow and So
 
 ### Deliverable 9: Long-Short Trend-Following Vault Launch
 
+The venue is the synthetic-short path: a Blend v2 pool for the XLM borrow and Soroswap Aggregator v3 for the swaps.
+
 | Measure | Evidence | Onchain |
 | --- | --- | --- |
 | 1. Execution engine runs continuously against stellars.finance with verifiable order and fill history | [Vault page (mainnet)](https://portfolioatelier.etesiar.com/stellar_tf_vault/mainnet): targets and executions with their transactions | [a3005e74](https://stellar.expert/explorer/public/tx/a3005e74741ad5add46a71cce60bb1ed6abb66d9200ad82588f909d237b64518) first target<br>[72bd7c9b](https://stellar.expert/explorer/public/tx/72bd7c9b9aad9ce5c1c7c07a1aae4f4b2140ed2bf3839316ac6554e2a6271a34) first execution<br>[Keeper account](https://stellar.expert/explorer/public/account/GCUSBEZLNSZFIPX76VYFMXK7RWDCQS52ZWNSJPMOQFQVJOCBTVSF4PQ2) |
